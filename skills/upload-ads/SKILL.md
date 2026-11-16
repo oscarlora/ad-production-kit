@@ -50,7 +50,9 @@ keys. One spec feeds every destination. Omit a field to leave it unset.
 { "drive": { "folder": "Acme Ads" }, "notion": { "board": "Acme Ads Board" } }
 ```
 
-`drive.folder` is the exact brand folder inside `<WS>_DRIVE_FOLDER`; `notion.board` (title) or
+`drive.folder` is the exact brand folder inside `<WS>_DRIVE_FOLDER`, or inside the brand's own Drive folder for the
+spec's `media` when the brand gives one (`"parents": { "Image": "<folder id>", "Video": "<folder id>" }`, e.g. its
+statics and video folders, with `folder` your own folder there); `notion.board` (title) or
 `boardId` pins the board. The first time a brand uploads somewhere, confirm placement with the user
 (`--list`), then save it here so later uploads don't ask. Spec fields win over it.
 

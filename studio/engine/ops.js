@@ -97,6 +97,21 @@ export const stretchRate = (doc, ref, mode, d) => { const c = clipOf(doc, ref), 
 // The part of its source a media clip plays (the trim panel): from inS, for dur seconds of timeline.
 export const source = (doc, ref, inS, dur) => respan(doc, ref, { in: inS, end: (clipOf(doc, ref).at ?? 0) + dur });
 
+// Another file in a media clip's place (kind: 'video', 'image' or 'audio'; a picture takes a video or an image): it keeps
+// its spot, length, look and speed, plays the new file from its start (no longer than it lasts: len, its length, when
+// known) and takes its name; a matte made for the old one goes, and a still drops what only plays (in, speed, sound).
+export function swap(doc, ref, src, len, kind) {
+  const c = clipOf(doc, ref);
+  c.src = src;
+  if (kind) c.type = kind;
+  delete c.matte;
+  if (kind === 'image') for (const k of ['in', 'rate', 'mute', 'volume', 'transition']) delete c[k];
+  if (c.name) c.name = src.split('/').pop().replace(/\.[^.]+$/, '').replace(/^\d+_/, '');
+  if (!timed(c)) return;
+  c.in = 0;
+  if (len) c.end = r3(Math.min(endOf(c), (c.at ?? 0) + len / (c.rate ?? 1)));
+}
+
 // A media clip's speed: it plays the same stretch of its source, so its length changes.
 export function speed(doc, ref, rate) {
   const c = clipOf(doc, ref), at = c.at ?? 0, dur = ((endOf(c) - at) * (c.rate ?? 1)) / rate;
@@ -293,16 +308,29 @@ export function lineText(doc, ref, text) {
 
 // A text clip at t (3 s, inside the edit, which ends at `until`), styled and placed like the text nearest in time, on
 // that text's track when it is free then (else a new top track). → its ref.
-export function addText(doc, t, until) {
+// A shape (kind 'rect') the same way: on the track of the nearest shape, else a new one just under the top text track,
+// so text draws over it; it takes that shape's look.
+export function addText(doc, t, until, kind = 'text') {
   t = Math.max(0, Math.min(t, until - 3));
-  const texts = (doc.tracks ||= []).flatMap((tr, ti) => (tr.clips || []).filter((c) => clipType(c) === 'text').map((c) => ({ c, ti })));
-  const near = texts.sort((a, b) => Math.abs((a.c.at ?? 0) - t) - Math.abs((b.c.at ?? 0) - t))[0];
-  if (!near) doc.tracks.unshift({ name: 'Text', clips: [] });
-  const like = near ? structuredClone(Object.fromEntries(['style', 'x', 'y', 'enter', 'exit'].filter((k) => near.c[k] != null && !Array.isArray(near.c[k])).map((k) => [k, near.c[k]]))) : {};
-  const ti = near?.ti ?? 0, clips = doc.tracks[ti].clips ||= [];
-  clips.push({ type: 'text', text: 'Text', at: r3(t), end: r3(Math.min(t + 3, until)), ...like });
+  const own = (doc.tracks ||= []).flatMap((tr, ti) => (tr.clips || []).filter((c) => clipType(c) === kind).map((c) => ({ c, ti })));
+  const near = own.sort((a, b) => Math.abs((a.c.at ?? 0) - t) - Math.abs((b.c.at ?? 0) - t))[0];
+  const top = kind === 'rect' ? doc.tracks.findIndex((tr) => (tr.clips || []).some((c) => clipType(c) === 'text')) + 1 : 0;
+  if (!near) doc.tracks.splice(top, 0, { name: kind === 'rect' ? 'Shape' : 'Text', clips: [] });
+  const keys = kind === 'rect' ? ['color', 'w', 'h', 'radius', 'border', 'shadow', 'opacity', 'x', 'y', 'enter', 'exit'] : ['style', 'x', 'y', 'enter', 'exit'];
+  const like = near ? structuredClone(Object.fromEntries(keys.filter((k) => near.c[k] != null && !Array.isArray(near.c[k])).map((k) => [k, near.c[k]]))) : {};
+  const [W] = doc.size || [1080, 1920], first = kind === 'rect' ? { color: '#FFFFFF', w: Math.round(W * 0.6), h: Math.round(W * 0.2), radius: 24 } : { text: 'Text' };
+  const ti = near?.ti ?? top, clips = doc.tracks[ti].clips ||= [];
+  clips.push({ type: kind, ...first, at: r3(t), end: r3(Math.min(t + 3, until)), ...like });
   const ref = [ti, clips.length - 1];
-  return clear(doc, [clips.at(-1)], 0) ? toTrack(doc, ref, '') : ref;
+  if (!clear(doc, [clips.at(-1)], 0)) return ref;
+  if (kind !== 'rect') return toTrack(doc, ref, '');
+  // over another shape then: on a new shape track just above that one, still under the text
+  const base = doc.tracks[ti].name.replace(/ \d+$/, ''), taken = new Set(doc.tracks.map((x) => x.name));
+  let n = 2;
+  while (taken.has(`${base} ${n}`)) n++;
+  const [c] = clips.splice(-1, 1);
+  doc.tracks.splice(ti, 0, { name: `${base} ${n}`, ...(doc.tracks[ti].group && { group: doc.tracks[ti].group }), clips: [c] });
+  return [ti, 0];
 }
 
 // Mute or unmute a track by name; unmuting also unmutes its clips, all but freeze frames (rate under 0.1). → whether

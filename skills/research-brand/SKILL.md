@@ -42,11 +42,14 @@ sophistication stage: 1 first-to-market · 2 direct claims · 3 mechanism · 4 b
 - **Overview** — what it is, link, who it's for, why people buy.
 - **Details** — every concrete spec: materials/ingredients with amounts, dimensions, build.
 - **Selling points** — each mapped feature → functional benefit → emotional benefit.
-- **Why it works** — two parts, each one or two plain sentences a customer could retell after one
-  read: (a) the real reason the problem keeps happening — what other fixes miss; (b) how this
-  product addresses exactly that. Back each with one common-sense line and one hard line (a study,
-  a spec, or a pattern across reviews). Customer words, ready for copy. If it can't be said simply,
-  keep digging or write `Unknown`.
+- **Why it works** — the mechanisms each ad picks one pair from, as a table: every **problem
+  mechanism** (a real reason the problem keeps happening, what other fixes miss) next to its
+  **product mechanism** (how this product addresses exactly that), then its backing and its limits. A
+  problem has several (weight: fat moving to the belly, poor sleep raising hunger, muscle loss);
+  list each the research backs. Each one or two plain sentences a customer could retell after one
+  read, backed by one common-sense line and one hard line (a study, a spec, or a pattern across
+  reviews). Customer words, ready for copy. If it can't be said simply, keep digging or write
+  `Unknown`. Add each new one found while making an ad.
 
 **`products/<product>-personas.md`** and **`products/<product>-angles.md`** — 3 of each
 (**ideate-personas-angles**).

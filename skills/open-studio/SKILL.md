@@ -43,11 +43,14 @@ beside you: show a page with the `open_page` tool instead of launching anything.
   `…/pages/products/<product>-angles`.
 - **Workflow** — each ad folder's step bar for its format, inferred from the folder's files and the
   record (`studio/lib/server/workflow.js`). Every ad's bar opens with **Concept**: the
-  **CONCEPT** section of the ad's .md (Concept: the idea in a line; Product; Persona with the awareness stage this ad
-  targets; Angle; Format; Reference; UGC adds Message and For, animation Style and Cast), each a labeled block
-  (`**Persona:** …`). Persona, Angle and Format are each followed by their reason, `**Why this persona:**`,
-  `**Why this angle:**`, `**Why this format:**`, and when the user gave his own reasoning, `**User's notes:**` holds
-  it in his words, quoted (never yours). The review link (**write-handoff**) shows them beside the ad. Then:
+  **CONCEPT** section of the ad's .md: only Product; Persona with the awareness stage this ad targets; Angle; Format;
+  Reference (UGC adds Message and For, animation Style and Cast), each a labeled block (`**Persona:** …`). Persona,
+  Angle and Format each give the name, then a full description (who she is, what the angle says with its problem and
+  product mechanism, how it's delivered) with why it fits this ad folded in, never a separate reason line. Nothing else:
+  no idea line, notes or script; the script is its own section (**SCRIPT**: just the table), shown on Script. A brief (any a creator,
+  talent or editor works from) renames them for its reader instead of adding to them: Angle (with its mechanisms)
+  becomes Message, Persona becomes For, Format stays Format, written to that reader. No Concept, Product, Persona or
+  Angle lines, reasons or notes. The review link (**write-handoff**) shows them beside the ad. Then:
   - Image: Prompt · Drafts · Final · Meta copy (`meta.md`). Each render's Approve moves it to `final/` as the next V (finals stay
     V1, V2, … with no gaps) and Unapprove back to `drafts/`, repointing the record (approved while `final/` has one) and the index.
   - Animation: Concept · Script · Voice · Sheets · Frames · Clips · Edit
@@ -62,7 +65,7 @@ beside you: show a page with the `open_page` tool instead of launching anything.
 
   Animation's Concept shows `storyboard.md`'s CONCEPT section; Script the shot table's #, Line and What we see columns, editable, with word count and a voice button (the shots show as cards from Frames on); Voice each take with a pick button (`voice.json`); Sheets each sheet as a card with its prompt. UGC steps show the brief's sections: Concept its Message, For, Format and Reference lines and the media under them,
   Script the LINES TO CAMERA (or VOICE OVER) Scene and Line (or Talking points) columns (with word count, spoken time and a voice
-  button), Storyboard every column and the SLIDES / B-ROLL / EDITOR CLIPS tables, Footage each scene's clip and
+  button), Storyboard every column (with the same count, time and button) and the SLIDES / B-ROLL / EDITOR CLIPS tables, Footage each scene's clip and
   checklist under a delivery and approval summary (**review-ugc-footage**). Every .md shown is a
   page of blocks, editable in place. One block carries one thing: a title is its own bold block
   (`**Message**`) over its text, and an image, audio or video is its own `![](path)` line (relative

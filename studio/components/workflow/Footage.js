@@ -8,7 +8,7 @@ import { editApi, fileUrl } from '../../lib/client/api.js';
 import { IcAlert, IcCheck, IcX } from '../icons.js';
 import Player from '../Player.js';
 import { Inline } from './Markdown.js';
-import { chat, Compose, Dot, Messages } from './parts.js';
+import { chat, Composer, Dot, Messages } from './parts.js';
 
 const FILE = 'footage.json';
 const optional = (row) => row.optional;
@@ -18,9 +18,9 @@ const missing = (row) => (optional(row) ? { ok: false, note: 'Optional; not deli
 const RESULT = { ok: [IcCheck, 'Passed'], fix: [IcAlert, 'The edit fixes it'], reshoot: [IcX, 'Needs a reshoot'] };
 
 // One check as a card: the user's tick beside what was asked, then its thread.
-function Check({ asked, ticked, onTick, ai, okText, comments, onComment }) {
+function Check({ name, asked, ticked, onTick, ai, okText, comments, onComment }) {
   const [Icon, title] = RESULT[ai.ok ? 'ok' : ai.reshoot ? 'reshoot' : 'fix'];
-  const [comment, setComment] = useState(null); // the comment being written
+  const [writing, setWriting] = useState(false); // its comment field open
   return (
     <div className="ft-check">
       <div className="ft-check__asked">
@@ -30,15 +30,15 @@ function Check({ asked, ticked, onTick, ai, okText, comments, onComment }) {
       <div className="ft-thread">
         <Messages
           msgs={[{ key: 'ai', body: <><span className="ft-result__icon" title={title} aria-label={title} role="img"><Icon /></span><span><Inline text={ai.note || (ai.ok ? okText : title)} /></span></> }, ...chat(comments)]}
-          action={comment == null && <button type="button" className="ft-reply" onClick={() => setComment('')}>Comment</button>} />
-        {comment != null && <Compose className="ft-compose" sendOnBlur placeholder="Comment for the agent" value={comment} onChange={setComment} onSend={onComment} onClose={() => setComment(null)} />}
+          action={!writing && <button type="button" className="ft-reply" onClick={() => setWriting(true)}>Comment</button>} />
+        {writing && <Composer autoFocus pill={name} set onClear={() => setWriting(false)} onSend={(text) => { onComment(text); setWriting(false); }} />}
       </div>
     </div>
   );
 }
 
 function Scene({ ws, brand, row, comments, onComment, onDecide }) {
-  const [reason, setReason] = useState(null); // a reshoot's reason being written
+  const [reason, setReason] = useState(false); // a reshoot's reason field open
   const [call, setCall] = useState(row.decision);
   const [ticked, setTicked] = useState(row.checked);
   useEffect(() => setCall(row.decision), [row.decision]);
@@ -47,11 +47,11 @@ function Scene({ ws, brand, row, comments, onComment, onDecide }) {
   const none = !row.clip && missing(row);
   const c = row.clip ? row.checks : { line: none, action: none, framing: none, audio: row.line ? none : null };
   const checks = [
-    row.line && { key: 'line', asked: <span className="ft-line">“<Inline text={row.line} />”</span>, okText: 'Said as written.' },
-    row.action && { key: 'action', asked: <Inline text={row.action} />, okText: 'Done as asked.' },
-    { key: 'framing', asked: 'Face and product inside the 4:5 crop, above the Reels buttons; label readable.', okText: 'In the safe area.' },
-    { key: 'audio', asked: 'Clear voice, easy to understand.', okText: 'Clear.' },
-    c.file && { key: 'file', asked: `File named “${row.scene}”.`, okText: 'Named right.' },
+    row.line && { key: 'line', name: 'Line', asked: <span className="ft-line">“<Inline text={row.line} />”</span>, okText: 'Said as written.' },
+    row.action && { key: 'action', name: 'Action', asked: <Inline text={row.action} />, okText: 'Done as asked.' },
+    { key: 'framing', name: 'Framing', asked: 'Face and product inside the 4:5 crop, above the Reels buttons; label readable.', okText: 'In the safe area.' },
+    { key: 'audio', name: 'Audio', asked: 'Clear voice, easy to understand.', okText: 'Clear.' },
+    c.file && { key: 'file', name: 'File name', asked: `File named “${row.scene}”.`, okText: 'Named right.' },
   ].filter((x) => x && c[x.key]);
   const keys = checks.map((x) => x.key);
   // Saves ticks; ticking the last one approves the scene (and says so to the agent).
@@ -82,7 +82,7 @@ function Scene({ ws, brand, row, comments, onComment, onDecide }) {
         </div>
         <div className="ft-checks">
           {checks.map((x) => (
-            <Check key={x.key} asked={x.asked} ai={c[x.key]} okText={x.okText} ticked={ticked.includes(x.key)} onTick={row.clip ? () => tick(x.key) : undefined}
+            <Check key={x.key} name={x.name} asked={x.asked} ai={c[x.key]} okText={x.okText} ticked={ticked.includes(x.key)} onTick={row.clip ? () => tick(x.key) : undefined}
               comments={comments.filter((n) => n.check === x.key)} onComment={(text) => onComment({ quote: row.scene, check: x.key, text })} />
           ))}
         </div>
@@ -92,12 +92,12 @@ function Scene({ ws, brand, row, comments, onComment, onDecide }) {
               onClick={() => (call === 'approved' ? send(all(false)) : send(all(true), 'approved'))}><IcCheck />{call === 'approved' ? 'Approved' : 'Approve'}</button>
             {call !== 'approved' && (
               <button type="button" className="btn btn--mini" aria-pressed={call === 'reshoot'}
-                onClick={() => (call === 'reshoot' ? send({}, null) : setReason(''))}><IcX />Reshoot</button>
+                onClick={() => (call === 'reshoot' ? send({}, null) : setReason(true))}><IcX />Reshoot</button>
             )}
           </div>
         )}
         {general.length > 0 && <div className="ft-thread ft-thread--scene"><Messages msgs={chat(general)} /></div>}
-        {reason != null && <Compose className="ft-compose" sendOnBlur placeholder="What should the reshoot change? (optional)" value={reason} onChange={setReason} onSend={(text) => send({}, 'reshoot', text)} onClose={() => setReason(null)} />}
+        {reason && <Composer autoFocus optional pill="Reshoot" set onClear={() => setReason(false)} placeholder="What should the reshoot change? (optional)" onSend={(text) => { send({}, 'reshoot', text); setReason(false); }} />}
       </div>
     </article>
   );

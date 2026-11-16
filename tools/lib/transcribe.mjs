@@ -6,6 +6,7 @@
 //     transcribe it (past LONG s, or looped). Sentence times are ±1 s: fine for search, not captions.
 //   alignWords — local Whisper (whisper.cpp) words replace that sentence text (they are the more
 //     accurate), keeping its sentences and speakers; each word edge snapped to speech energy.
+//   timeWords — a known text's words timed in a file that reads it, the same way, with no cloud call.
 //
 // Shapes:
 //   catalog transcript  { language, text, segments:[{start,end,speaker,text}], model }
@@ -308,6 +309,15 @@ export async function hear(file, language) {
     run('ffmpeg', ['-y', '-v', 'error', '-i', file, '-ac', '1', '-ar', '16000', '-c:a', 'pcm_s16le', wav]);
     return await whisperWords(wav, language);
   } finally { rmSync(dir, { recursive: true, force: true }); }
+}
+
+// A known text's words timed in a file that reads it (a script's voice take): local Whisper's words, edges snapped to
+// the speech, laid onto the text's own words. → [{ word, start, end }], one per word given.
+export async function timeWords(file, words, language) {
+  const heard = await hear(file, language), db = loudness(file);
+  if (!heard.length) return words.map((word) => ({ word, start: 0, end: 0 }));
+  const timed = db?.length ? tidyTimes(heard, db).map((t, i) => ({ ...t, word: heard[i].word })) : heard;
+  return mapTimings(words, timed).map((t, i) => ({ word: words[i], start: round(t.start), end: round(t.end) }));
 }
 
 // A piece without a leading space joins the word before it; punctuation joins it too, except opening

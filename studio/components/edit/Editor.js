@@ -3,13 +3,13 @@
 // pinned to a moment and a spot on the frame. The agent edits the document and the preview follows the file; the
 // user edits it here too (engine/ops.js): each change shows at once, is saved to the file, and can be undone.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { apiBase, editApi, fileUrl, mediaUrl, openFile } from '../../lib/client/api.js';
+import { apiBase, editApi, fileUrl, mediaPath, mediaUrl, openFile } from '../../lib/client/api.js';
 import { clock } from '../../lib/client/format.js';
 import { isTyping, useStored, useUndo } from '../../lib/client/hooks.js';
 import { ORIGIN, compose, cutDoc, isBed, joint, moveStretch, r3, reframe, unstack } from '../../engine/doc.js';
 import * as ops from '../../engine/ops.js';
-import { IcAlert, IcCursor, IcDl, IcGear, IcOpen, IcPause, IcPlay, IcQuote, IcSplit, IcType, IcUp } from '../icons.js';
-import { Comment, Compose, commentNumbers } from '../workflow/parts.js';
+import { IcAlert, IcCursor, IcDl, IcGear, IcOpen, IcPause, IcPlay, IcQuote, IcShape, IcType } from '../icons.js';
+import { Comments, Composer, commentNumbers } from '../workflow/parts.js';
 import { SafeZones, useZones, ZoneButton } from '../Player.js';
 import Inspector, { BrandColors, Pop, Settings } from './Inspector.js';
 import Timeline, { labelOf } from './Timeline.js';
@@ -43,10 +43,30 @@ export default function Editor({ ws, brand, ad, edit }) {
   const [mode, setMode] = useStored('ad-production-kit-studio:editor-mode', 'comment');
   const [boxes, setBoxes] = useState([]); // where the frame on screen drew each clip (engine.boxes), bottom first
   const [waiting, setWaiting] = useState(false); // a clip's footage is still opening (its preview copy being made)
-  const [draft, setDraft] = useState(null); // a comment being written: { t, from (drag start), box, text }
+  const [draft, setDraft] = useState(null); // a spot marked on the frame for the next comment: { t, from (drag start), box }
+  const [about, setAbout] = useState([]); // clips the next comment is about, as pills in its field: [{ id, li, label }]
+  const [sketch, setSketch] = useState(null); // Shape mode: the area marked for a new shape, { from, box } (fractions of the frame)
   const [focus, setFocus] = useState(null); // comment id
   const [lit, setLit] = useState(null); // the comment id under the pointer, in the list or on the timeline
-  const [add, setAdd] = useState(''); // the add-a-comment field's text
+  const [panel, setPanel] = useStored('ad-production-kit-studio:comments-panel', true); // the comments panel shown
+  const [panelW, setPanelW] = useStored('ad-production-kit-studio:comments-w', null); // its width, dragged on its left edge (null: 320px)
+  // Its left edge drags its width, from 240px; dragged on past that, it holds at 240 and then snaps shut (keeping
+  // the width it had), and dragged back it snaps open at 240. Closed, the preview's right edge drags it back out.
+  const resizePanel = (e) => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    const main = e.currentTarget.closest('.ed__main'), x0 = e.clientX, w0 = panel ? main.querySelector('.ed__panel').offsetWidth : 0, most = Math.min(640, main.offsetWidth * 0.6);
+    const kept = panelW;
+    let w = w0;
+    const onMove = (ev) => {
+      w = Math.round(Math.min(most, w0 - (ev.clientX - x0)));
+      setPanel(w >= 160);
+      setPanelW(w < 160 ? (w0 >= 240 ? w0 : kept) : Math.max(240, w));
+    };
+    const onUp = () => { window.removeEventListener('pointermove', onMove); window.removeEventListener('pointerup', onUp); };
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+  };
   const [range, setRange] = useState(null); // a stretch picked on the timeline for the next comment: [from, to]
   const addRef = useRef(null);
   const [off, setOff] = useState(() => new Set()); // track names hidden in the preview (never written to the doc)
@@ -339,7 +359,7 @@ export default function Editor({ ws, brand, ad, edit }) {
   const holding = !!sel;
   useEffect(() => {
     if (!holding) return undefined;
-    const onDown = (e) => { if (!e.target.closest?.('button, a, input, select, textarea, label, .ed__stage, .pop, .tl-clip, .tl-scrub, .tl-name, .ed__notes')) setSel(null); };
+    const onDown = (e) => { if (!e.target.closest?.('button, a, input, select, textarea, label, .ed__stage, .pop, .tl-clip, .tl-scrub, .tl-name, .ed__panel')) setSel(null); };
     document.addEventListener('pointerdown', onDown);
     return () => document.removeEventListener('pointerdown', onDown);
   }, [holding]);
@@ -351,6 +371,8 @@ export default function Editor({ ws, brand, ad, edit }) {
     setMode('edit');
     setPop(null); // its settings open where it is clicked, once the press is let go without a drag
     const one = { id: c.id, li: li == null ? null : target(c, li).ref[2] }, same = (x) => x.id === one.id && x.li === one.li;
+    const pill = { ...one, label: li == null ? labelOf(c) : `“${c.lines[li].text}”` };
+    setAbout((a) => (!add ? [pill] : a.some(same) ? a.filter((x) => !same(x)) : [...a, pill]));
     if (!add || !sel) { setAlso([]); return setSel(one); }
     if (same(sel)) { setSel(also[0] || null); return setAlso(also.slice(1)); }
     setAlso(also.some(same) ? also.filter((x) => !same(x)) : [...also, one]);
@@ -358,6 +380,7 @@ export default function Editor({ ws, brand, ad, edit }) {
   // Several picked at once (a box dragged over the timeline).
   const selectMany = (list) => {
     const ones = list.map(({ c, li }) => { lenOf(c); return { id: c.id, li: li == null ? null : target(c, li).ref[2] }; });
+    setAbout(list.map(({ c, li }, i) => ({ ...ones[i], label: li == null ? labelOf(c) : `“${c.lines[li].text}”` })));
     if (ones.length) setMode('edit');
     setPop(null);
     setGap(null);
@@ -390,6 +413,14 @@ export default function Editor({ ws, brand, ad, edit }) {
     commit(key, moveStretch(copyOf(key), a, b, to));
     setSel(null);
   };
+  // Another file from the brand's media library in the picked clip's place (the Inspector's Replace): the library is
+  // read once, when first opened.
+  const library = useRef(null);
+  const swap = useMemo(() => ({
+    list: () => (library.current ||= fetch(`${apiBase(ws, brand)}/media`).then((r) => r.json()).then((j) => j.records || [])),
+    thumb: (rec) => mediaUrl(ws, brand, `_catalog/thumbs/${rec.id}.jpg`),
+  }), [ws, brand]);
+  const swapMedia = (rec) => change(picked, null, (d, ref) => { ops.swap(d, ref, `../../${mediaPath(rec.file.name)}`, rec.file.duration, rec.file.type); });
   // Change a clip's document: fn(doc, ref, shift) may return the ref to pick next (null: nothing).
   const change = (c, li, fn, from = cur) => {
     const tg = target(c, li), d = copyOf(tg.key, from), next = fn(d, tg.ref, tg.shift);
@@ -427,18 +458,13 @@ export default function Editor({ ws, brand, ad, edit }) {
       const w = where(time), d = copyOf(w.key);
       if (ops.split(d, time + w.shift)) commit(w.key, d);
     },
-    text: () => {
-      const w = where(live.current.t), d = copyOf(w.key), [ti, ci] = ops.addText(d, live.current.t + w.shift, doc.duration + w.shift);
-      commit(w.key, d);
-      setSel({ id: `${w.key === 'own' ? 'o' : 'b'}.${ti}.${ci}`, li: null });
-    },
     duplicate: () => !line && changeOne((d, ref) => ops.duplicate(d, ref)),
     remove: (ripple) => changePicked((d, ref) => { (ripple ? ops.rippleRemove : ops.remove)(d, ref); return null; }),
     retime: (mode, by) => changeOne((d, ref) => { ops.retime(d, ref, mode, by, lenOf(picked)); }),
   };
 
   // Space plays, arrows step a frame (with Shift, a second); N writes a comment, ↑ / ↓ move between comments, A approves
-  // the picked one and W watches its change. Editing: S splits at the playhead, T adds text, ⌫ deletes the picked clip
+  // the picked one and W watches its change. Editing: S splits at the playhead, T and R mark where a text or a shape goes, ⌫ deletes the picked clip
   // (Shift: and its time), ⌘D duplicates it, [ and ] bring its start or end to the playhead, , and . nudge it a frame
   // (Shift: ten), Esc lets go of it. V and C switch
   // to editing and commenting.
@@ -449,7 +475,8 @@ export default function Editor({ ws, brand, ad, edit }) {
       if ((e.metaKey || e.ctrlKey) && k === 'd' && picked) { e.preventDefault(); tools.duplicate(); }
       if (e.metaKey || e.ctrlKey) return;
       if (k === 's') tools.split();
-      if (k === 't') { e.preventDefault(); tools.text(); }
+      if (k === 't') { e.preventDefault(); setMode('text'); }
+      if (k === 'r') { e.preventDefault(); setMode('shape'); }
       if (gapRange && !picked && (e.key === 'Backspace' || e.key === 'Delete')) { e.preventDefault(); closeGap(); }
       if (gapRange && e.key === 'Escape') setGap(null);
       if (picked) {
@@ -493,7 +520,8 @@ export default function Editor({ ws, brand, ad, edit }) {
     pause();
     e.currentTarget.setPointerCapture(e.pointerId);
     const [x, y] = at(e), now = live.current.t;
-    if (mode === 'comment') { setFocus(null); setDraft({ t: now, from: [x, y], box: [x, y, 0, 0], text: '' }); return; }
+    if (mode === 'comment') { setFocus(null); setRange(null); setDraft({ t: now, from: [x, y], box: [x, y, 0, 0] }); return; }
+    if (mode === 'shape' || mode === 'text') { setPop(null); setSketch({ from: [x, y], box: [x, y, 0, 0] }); return; }
     // inside a clip's corners: on the same side of all four edges
     const inside = (q) => { const s = q.map(([ax, ay], i) => { const [bx, by] = q[(i + 1) % 4]; return (bx - ax) * (y - ay) - (by - ay) * (x - ax) >= 0; }); return s.every((v) => v === s[0]); };
     const c = cur && clips.find((k) => k.id === boxes.findLast(([, q]) => inside(q))?.[0]);
@@ -521,52 +549,65 @@ export default function Editor({ ws, brand, ad, edit }) {
       setGuides([sx ?? null, sy ?? null]);
       return show(m.key, m.d, m.from);
     }
-    setDraft((d) => d && { ...d, box: [Math.min(d.from[0], x1), Math.min(d.from[1], y1), Math.abs(x1 - d.from[0]), Math.abs(y1 - d.from[1])] });
+    const drag = (d) => d && { ...d, box: [Math.min(d.from[0], x1), Math.min(d.from[1], y1), Math.abs(x1 - d.from[0]), Math.abs(y1 - d.from[1])] };
+    setDraft(drag);
+    setSketch(drag);
   };
   const pressed = useRef(null); // where a clip on the frame was pressed
-  const onPointerUp = () => {
+  const onPointerUp = (e) => {
     const m = moving.current, p = pressed.current;
     moving.current = pressed.current = null;
     setGuides(null);
     if (m?.moved) commit(m.key, m.d, m.from);
     else if (p && mode === 'edit') setPop({ kind: 'clip', rect: stageRef.current.getBoundingClientRect(), ...p, side: 'right' }); // a click: its settings, beside the frame
-    if (mode === 'comment') requestAnimationFrame(() => composeRef.current?.focus()); // the click itself takes focus off the new field
+    if (mode === 'comment') { setPanel(true); requestAnimationFrame(() => addRef.current?.focus()); } // the click itself takes focus off the field
+    if ((mode === 'text' || mode === 'shape') && sketch) { // the area to where it was let go (a quick drag can end before its last move shows)
+      const [x1, y1] = at(e), [x0, y0] = sketch.from;
+      place(mode, [Math.min(x0, x1), Math.min(y0, y1), Math.abs(x1 - x0), Math.abs(y1 - y0)]);
+    }
+  };
+  // A new text or shape (mode) where the frame was clicked, or over the area dragged (a text takes its width; a click
+  // gives a shape the usual size around it), at the playhead: back to Select with it picked and its settings open,
+  // where a text is typed and a shape's kind changed.
+  const place = (kind, [bx, by, bw, bh]) => {
+    const shape = kind === 'shape', drawn = bw > 0.02 || bh > 0.02, dw = 0.6, dh = (0.2 * W) / H;
+    if (shape && !drawn) [bx, by, bw, bh] = [Math.min(Math.max(0, bx - dw / 2), 1 - dw), Math.min(Math.max(0, by - dh / 2), 1 - dh), dw, dh];
+    const wh = where(live.current.t), d = copyOf(wh.key), [ti, ci] = ops.addText(d, live.current.t + wh.shift, doc.duration + wh.shift, shape ? 'rect' : 'text');
+    const c = d.tracks[ti].clips[ci];
+    Object.assign(c, { x: Math.round((bx + bw / 2) * W), y: Math.round((by + bh / 2) * H) }, shape && { w: Math.round(bw * W), h: Math.round(bh * H) });
+    if (!shape && bw > 0.02) c.style = { ...c.style, maxWidth: Math.round(bw * W) };
+    commit(wh.key, d);
+    setSel({ id: `${wh.key === 'own' ? 'o' : 'b'}.${ti}.${ci}`, li: null });
+    setMode('edit');
+    setSketch(null);
+    const st = stageRef.current.getBoundingClientRect();
+    setPop({ kind: 'clip', rect: st, x: st.left + (bx + bw) * st.width, y: st.top + (by + bh / 2) * st.height, side: 'right' });
   };
 
-  // Esc or a click anywhere else discards the comment being written.
-  const composeRef = useRef(null);
+  // Esc or a click anywhere but the frame and the comments panel lets go of the marked spot.
   const drafting = !!draft;
   useEffect(() => {
     if (!drafting) return undefined;
     const onKey = (e) => { if (e.key === 'Escape') setDraft(null); };
-    const onDown = (e) => { if (!stageRef.current?.contains(e.target)) setDraft(null); };
+    const onDown = (e) => { if (!stageRef.current?.contains(e.target) && !e.target.closest?.('.ed__panel')) setDraft(null); };
     document.addEventListener('keydown', onKey);
     document.addEventListener('pointerdown', onDown);
     return () => { document.removeEventListener('keydown', onKey); document.removeEventListener('pointerdown', onDown); };
   }, [drafting]);
 
-  const saveDraft = (text) => {
-    const box = draft.box[2] > 0.01 || draft.box[3] > 0.01 ? draft.box : null;
-    api({ comment: { t: draft.t, box, text, plan: plan.file } }).catch((e) => setError(e.message));
-  };
   const commentAction = (body) => api(body).catch((e) => setError(e.message));
-  // at: where it was clicked ({ rect, x, y, side }, or a pin's rect); else its pin on the timeline.
-  const pick = (n, at) => {
+  // Comments live in the panel beside the frame (below it for a wide video): picking one there, by its dot on the
+  // timeline or its circle on the frame goes to its moment and opens it in the panel, where it is answered.
+  const pick = (n) => {
     setFocus(n.id);
     seek(n.t);
-    if (at?.rect) return setPop({ kind: 'note', id: n.id, ...at });
-    const r = at || document.querySelector(`.tl-comment[data-id="${n.id}"]`)?.getBoundingClientRect(); // a pin's rect
-    if (r) setPop({ kind: 'note', id: n.id, rect: r, x: r.left + r.width / 2, side: 'above' });
+    setPanel(true);
   };
-  // To commenting, the cursor in the add-a-comment field.
-  // Comments have no list: each shows as its numbered pin on the timeline and, when it marks a spot, a numbered circle
-  // on the frame; a click on either opens it in a popover there ({ kind: 'note', id }). A new one without a spot is
-  // written in a popover over the ruler ({ kind: 'add' }), at the picked stretch or the playhead.
-  const above = (el) => { const r = el.getBoundingClientRect(); return { rect: r, x: r.left + r.width / 2, side: 'above' }; };
+  // To commenting, the cursor in the panel's field (for the marked spot, the picked stretch, or the playhead).
   const toComment = () => {
     setMode('comment');
-    const el = document.querySelector('.tl-range') || document.querySelector('.tl-head');
-    if (el) setPop({ kind: 'add', ...above(el) });
+    setPanel(true);
+    requestAnimationFrame(() => addRef.current?.focus());
   };
   // Plays what changed for a comment: its changed stretch (or its moment), with a second either side.
   const review = (n) => {
@@ -577,12 +618,12 @@ export default function Editor({ ws, brand, ad, edit }) {
   };
 
   const comments = useMemo(() => edit.comments.filter((n) => (n.plan || 'edit.json') === plan.file), [edit.comments, plan.file]);
+  const lead = (n) => <span className="ed-comment__time"><b className="ed-comment__num">{nums.get(n.id)}</b>{clock(n.t, true)}{n.to > n.t && `–${clock(n.to, true)}`}{n.clips?.length > 0 && <span className="ed-comment__clips" title={n.clips.join(', ')}> · {n.clips.join(', ')}</span>}</span>;
   const pending = useMemo(() => comments.filter((n) => n.status !== 'approved'), [comments]);
   const nums = useMemo(() => commentNumbers(comments), [comments]);
-  const pendingOrAny = (id) => comments.find((n) => n.id === id);
   // Only open comments mark the frame: a done one's box would cover the change it asks you to judge.
   // Comments marking a spot that is on screen now: a numbered circle there.
-  const marked = pending.filter((n) => n.box && (n.id === focus || n.id === lit || (pop?.kind === 'note' && pop.id === n.id) || (!playing && Math.abs(n.t - t) < 0.2)));
+  const marked = pending.filter((n) => n.box && (n.id === focus || n.id === lit || (!playing && Math.abs(n.t - t) < 0.2)));
   const shown = comments.filter((n) => n.box && n.status !== 'done' && n.status !== 'approved' && (n.id === focus || n.id === lit || (!playing && Math.abs(n.t - t) < 0.2)));
   const exp = edit.export?.plan === plan.file ? edit.export : null;
   const W = doc?.W || 1080, H = doc?.H || 1920;
@@ -594,11 +635,15 @@ export default function Editor({ ws, brand, ad, edit }) {
     if (inS + skip < 0) return setError(`this clip is shared with ${cur.base.file} and starts before the join there; trim its start in ${cur.base.file}`);
     change(picked, null, (d, ref) => { ops.source(d, ref, inS + skip, dur - skip / picked.rate); });
   };
-  const sendAdd = () => {
-    if (add.trim()) api({ comment: { t: range ? range[0] : live.current.t, ...(range && { to: range[1] }), box: null, text: add.trim(), plan: plan.file } }).catch((er) => setError(er.message));
-    setAdd('');
+  // The panel's field writes a comment on the marked spot, else the picked stretch, else the playhead's moment.
+  const spot = draft && (draft.box[2] > 0.01 || draft.box[3] > 0.01) ? draft.box : null;
+  const aim = draft ? `${clock(draft.t, true)}${spot ? ' · spot' : ''}` : range ? `${clock(range[0], true)}–${clock(range[1], true)}` : null;
+  const sendAdd = (text) => {
+    const at = draft ? { t: draft.t, box: spot } : range ? { t: range[0], to: range[1], box: null } : { t: live.current.t, box: null };
+    api({ comment: { ...at, text, plan: plan.file, ...(about.length && { clips: about.map((x) => x.label) }) } }).catch((er) => setError(er.message));
     setRange(null);
-    setPop(null);
+    setDraft(null);
+    setAbout([]);
   };
   const pickRange = (r, done) => { setRange(r); if (done) toComment(); };
   const outline = mode === 'edit' && picked && !playing && boxes.findLast(([id]) => id === picked.id)?.[1].map((p) => p.map((v) => Math.min(1, Math.max(0, v))).join()).join(' '); // kept inside the frame, so a clip filling it (or larger) still shows its outline
@@ -665,8 +710,9 @@ export default function Editor({ ws, brand, ad, edit }) {
 
   return (
     <div className="ed" ref={rootRef} style={{ '--ar': W / H }}>
-      <div className="ed__main">
-        {error && <p className="ed__error">{error}</p>}
+      <div className="ed__main" data-panel={panel || undefined} style={panelW ? { '--panel-w': `${panelW}px` } : undefined}>
+        <div className="ed__view">
+        {error && <button type="button" className="ed__error" title="Dismiss" onClick={() => setError('')}>{error}</button>}
         <div className="ed__stage" ref={stageRef} data-mode={mode} style={{ aspectRatio: `${W} / ${H}` }} onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp} role="img" aria-label="Preview: click or drag to leave a comment">
           <canvas ref={canvasRef} />
           {outline && <svg className="ed__outline" viewBox="0 0 1 1" preserveAspectRatio="none"><polygon points={outline} vectorEffect="non-scaling-stroke" /></svg>}
@@ -675,43 +721,49 @@ export default function Editor({ ws, brand, ad, edit }) {
           {zone && <div className="ed__zones"><SafeZones mode={zone} ratio={W / H} /></div>}
           {marked.map((n) => (
             <button key={`pin-${n.id}`} type="button" className="ed__pin" data-pop data-status={n.status} style={{ left: pct(n.box[0]), top: pct(n.box[1]) }} title={n.text} aria-label={`Comment ${nums.get(n.id)}: ${n.text}`}
-              onPointerDown={(ev) => ev.stopPropagation()} onClick={(ev) => { const r = ev.currentTarget.getBoundingClientRect(); pick(n, { rect: r, x: r.left, y: r.top + r.height / 2, side: 'right' }); }}>{nums.get(n.id)}</button>
+              onPointerDown={(ev) => ev.stopPropagation()} onClick={() => pick(n)}>{nums.get(n.id)}</button>
           ))}
           {mode === 'comment' && shown.map((n) => (
             <div key={n.id} className="ed__box" data-status={n.status} style={boxStyle(n.box)} />
           ))}
-          {draft && (
-            <>
-              {(draft.box[2] > 0.01 || draft.box[3] > 0.01) && <div className="ed__box ed__box--draft" style={boxStyle(draft.box)} />}
-              <Compose
-                ref={composeRef} style={composeStyle(draft.box)} onPointerDown={(e) => e.stopPropagation()} placeholder={`Comment at ${clock(draft.t, true)}`}
-                value={draft.text} onChange={(text) => setDraft({ ...draft, text })} onSend={saveDraft} onClose={() => setDraft(null)}
-              />
-            </>
-          )}
+          {spot && <div className="ed__box ed__box--draft" style={boxStyle(spot)} />}
+          {sketch && sketch.box[2] > 0.01 && <div className="ed__box ed__box--draft" style={boxStyle(sketch.box)} />}
           {!doc && !error && <div className="ed__wait">Loading</div>}
           {doc && waiting && <div className="ed__wait">Preparing this clip's preview…</div>}
         </div>
-        {edit.plans.length > 1 && (
-          <div className="chips ed__corner ed__corner--left" role="toolbar" aria-label="Versions">
-            {edit.plans.map((p) => (
-              <button key={p.file} type="button" className="chip" aria-pressed={p.file === plan.file} onClick={() => { pause(); setPlanFile(p.file); }}>{p.label}</button>
-            ))}
-          </div>
-        )}
+        <div className="ed__bar">
+        <div className="chips" role="toolbar" aria-label="Versions">
+          {edit.plans.length > 1 && edit.plans.map((p) => (
+            <button key={p.file} type="button" className="chip" aria-pressed={p.file === plan.file} onClick={() => { pause(); setPlanFile(p.file); }}>{p.label}</button>
+          ))}
+        </div>
         <div className="chips ed__tools" role="toolbar" aria-label="Frame tools">
           {chip(IcCursor, 'Select: pick and move clips', 'V', () => setMode('edit'), mode === 'edit')}
-          {chip(IcQuote, 'Comment: mark spots to comment on', 'C', () => setMode('comment'), mode === 'comment', pending.length || null)}
+          {chip(IcQuote, 'Comment: mark spots to comment on', 'C', () => { setMode('comment'); setPanel(true); }, mode === 'comment', pending.length || null)}
           <i />
-          {chip(IcType, 'Add text', 'T', tools.text)}
-          {chip(IcSplit, 'Split at the playhead', 'S', tools.split)}
+          {chip(IcType, 'Text: click or drag on the frame where it goes', 'T', () => setMode('text'), mode === 'text')}
+          {chip(IcShape, 'Shape: click or drag on the frame where it goes', 'R', () => setMode('shape'), mode === 'shape')}
           {nextZone && <><i /><ZoneButton mode={zone} onClick={nextZone} className="chip" /></>}
         </div>
-        <div className="chips ed__corner ed__corner--right" role="toolbar" aria-label="Export and settings">
+        <div className="chips" role="toolbar" aria-label="Export and settings">
           {exportChips}
           <button type="button" className="chip" data-pop aria-label="Video settings" title="Video settings: size, background, frame rate, loudness" aria-pressed={pop?.kind === 'video'} disabled={!cur}
-            onClick={(ev) => { const rect = ev.currentTarget.getBoundingClientRect(); setPop(pop?.kind === 'video' ? null : { kind: 'video', rect, x: rect.left + rect.width / 2, side: 'below' }); }}><IcGear /></button>
+            onClick={(ev) => { const rect = ev.currentTarget.getBoundingClientRect(); setPop(pop?.kind === 'video' ? null : { kind: 'video', rect, x: rect.left + rect.width / 2, side: 'above' }); }}><IcGear /></button>
         </div>
+        </div>
+        </div>
+        {!panel && <div className="ed__grip ed__grip--side ed__grip--out" role="separator" aria-orientation="vertical" aria-label="Drag to open the comments" title="Drag to open the comments" onPointerDown={resizePanel} />}
+        {panel && (
+          <aside className="ed__panel" aria-label="Comments">
+            <div className="ed__grip ed__grip--side" role="separator" aria-orientation="vertical" aria-label="Drag to resize the comments, all the way right to close them; double-click for the usual width" title="Drag to resize, or right to close · double-click for the usual width" onPointerDown={resizePanel} onDoubleClick={() => setPanelW(null)} />
+            <Comments byTime comments={comments} focus={focus} lit={lit} onLit={setLit} onPick={pick} onReview={review} onAction={commentAction} lead={lead} onHide={() => setPanel(false)}
+              hint="Write below for the playhead's moment, click or drag on the frame to mark a spot, or drag along the ruler in Comment mode for a stretch." />
+            {/* on the playhead's moment (following it), or the stretch or spot marked */}
+            <Composer inputRef={addRef} pill={aim || clock(t, true)} set={!!aim} onClear={() => { setDraft(null); setRange(null); }} onSend={sendAdd}
+              pills={about.map((x) => ({ key: `${x.id}:${x.li}`, label: x.label, onRemove: () => setAbout((a) => a.filter((y) => y !== x)) }))}
+              pillTitle={aim ? 'What the comment is on' : 'The playhead\'s moment: drag along the ruler in Comment mode for a stretch, or on the frame for a spot'} />
+          </aside>
+        )}
       </div>
       {doc && (
         <div className="ed__tl" ref={tlMount} style={tlH ? { maxHeight: tlH } : undefined}>
@@ -737,22 +789,7 @@ export default function Editor({ ws, brand, ad, edit }) {
       )}
       <BrandColors.Provider value={colors}>
         {pop?.kind === 'clip' && picked && <Pop at={pop} onClose={closePop}><Inspector key={`${sel.id}.${sel.li}`} clip={picked} line={line} W={W} H={H} len={lenOf(picked)} fonts={{ ...brandFonts, ...doc.fonts }} fontUrl={url} fontRoles={fontRoles} all={picks.map((p) => ({ c: p.c, b: p.li != null ? p.c.lines[p.li] : p.c }))} looks={looks} onLooks={saveLooks} edit={changePicked} name={line ? line.text : labelOf(picked)}
-            src={picked.src && url(picked.src)} saved={lib[picked.src]} onSource={applySource} onDuplicate={line ? null : tools.duplicate} onDelete={tools.remove} onClose={closePop} /></Pop>}
-        {pop?.kind === 'note' && pendingOrAny(pop.id) && <Pop at={pop} onClose={closePop}><ul className="ed__one"><Comment n={pendingOrAny(pop.id)} focused lit={false} onPick={() => {}} onReview={review} onAction={commentAction} lead={(n) => <span className="ed-comment__time"><b className="ed-comment__num">{nums.get(n.id)}</b>{clock(n.t, true)}{n.to > n.t && `–${clock(n.to, true)}`}</span>} /></ul></Pop>}
-        {pop?.kind === 'add' && (
-          <Pop at={pop} onClose={closePop}>
-            <div className="ed__add-row">
-              <textarea
-                ref={addRef} autoFocus className="field ed__add" rows={2} value={add} placeholder={range ? `Comment on ${clock(range[0], true)}–${clock(range[1], true)}` : `Comment at ${clock(t, true)}`} onChange={(ev) => setAdd(ev.target.value)}
-                onKeyDown={(ev) => {
-                  if (ev.key === 'Escape') { ev.preventDefault(); setRange(null); setPop(null); }
-                  if (ev.key === 'Enter' && !ev.shiftKey) { ev.preventDefault(); sendAdd(); }
-                }}
-              />
-              <button type="button" className="btn btn--primary ed__send" aria-label="Send comment" title="Send (Enter)" disabled={!add.trim()} onClick={sendAdd}><IcUp /></button>
-            </div>
-          </Pop>
-        )}
+            src={picked.src && url(picked.src)} saved={lib[picked.src]} onSource={applySource} swap={picks.length > 1 ? null : { ...swap, pick: swapMedia }} onDuplicate={line ? null : tools.duplicate} onSplit={line || picks.length > 1 ? null : t > picked.at + ops.MIN / 2 && t < picked.end - ops.MIN / 2 ? tools.split : false} onDelete={tools.remove} onClose={closePop} /></Pop>}
         {pop?.kind === 'video' && doc && <Pop at={pop} onClose={closePop}><Settings doc={doc} set={setEdit} onClose={closePop} /></Pop>}
       </BrandColors.Provider>
     </div>
@@ -761,5 +798,3 @@ export default function Editor({ ws, brand, ad, edit }) {
 
 const pct = (x) => `${x * 100}%`;
 const boxStyle = ([x, y, w, h]) => ({ left: pct(x), top: pct(y), width: pct(w), height: pct(h) });
-// The comment field sits under the marked spot, or above it near the bottom.
-const composeStyle = ([x, y, w, h]) => (y + h > 0.75 ? { left: pct(Math.min(x, 0.45)), bottom: pct(1 - y + 0.01) } : { left: pct(Math.min(x, 0.45)), top: pct(y + h + 0.01) });

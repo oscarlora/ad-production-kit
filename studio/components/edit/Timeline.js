@@ -23,7 +23,7 @@ import Wave from '../Wave.js';
 const pct = (x, dur) => `${(x / dur) * 100}%`;
 const base = (src) => String(src).split('/').pop().replace(/\.[^.]+$/, '');
 // A text block shows its words (accent marks {…|color} dropped), anything else its name or file.
-export const labelOf = (c) => (c.type === 'text' ? String(c.text).replace(/\{([^}|]*)(\|[^}]*)?\}/g, '$1').replace(/\s*\n\s*/g, ' ') : c.src ? base(c.src) : c.name || (c.type === 'custom' ? [c.draw, c.n].filter((x) => x != null).join(' ') : c.type));
+export const labelOf = (c) => (c.type === 'text' ? String(c.text).replace(/\{([^}|]*)(\|[^}]*)?\}/g, '$1').replace(/\s*\n\s*/g, ' ') : c.src ? base(c.src) : c.name || (c.type === 'custom' ? [c.draw, c.n].filter((x) => x != null).join(' ') : c.type === 'rect' ? 'Shape' : c.type));
 const SNAP = 8;
 const EDGE = 12; // px from a block's end that grab its edge (a cut's handle, .tl-cut, takes the outer 5 of it)
 const PX_PER_FRAME = 12; // the closest zoom: every frame a tick
@@ -73,7 +73,7 @@ const Track = memo(function Track({ tr, dur, hide, onToggle, onMute, onRemove, o
     };
   };
   return (
-    <div className="tl-track" data-track={tr.name} data-row={tr.name} data-member={member || undefined} data-picked={picked || undefined} data-drop={ghost ? '' : undefined} data-over={over} data-video={tr.clips.some((c) => c.type === 'video') || undefined}>
+    <div className="tl-track" data-track={tr.name} data-row={tr.name} data-member={member || undefined} data-picked={picked || undefined} data-drop={ghost ? '' : undefined} data-over={over} data-video={tr.clips.some((c) => c.type === 'video' || c.type === 'image') || undefined}>
       <div className="tl-name" title={`${tr.name} · click to pick, drag to reorder, double-click to rename`} onPointerDown={(e) => onLift(e, tr.name)}>
         {picture && <button type="button" className="tl-toggle" aria-pressed={!hide} aria-label={hideLabel} title={hideLabel} onClick={() => onToggle(tr.name)}>{hide ? <IcEyeOff /> : <IcEye />}</button>}
         {sound && <button type="button" className="tl-toggle" aria-pressed={!mute} aria-label={muteLabel} title={muteLabel} onClick={() => onMute(tr.name, !mute)}>{mute ? <IcMute /> : <IcSound />}</button>}
@@ -97,11 +97,12 @@ const Track = memo(function Track({ tr, dur, hide, onToggle, onMute, onRemove, o
           : (
           <div key={c.id} className="tl-clip" data-type={c.type} {...block(c, null, c.at, c.end)} title={c.type === 'text' ? undefined : `${labelOf(c)} · ${clock(c.at, true)}–${clock(c.end, true)}${c.type === 'video' || c.type === 'audio' ? ' · drag an edge to trim it; drag it by the name bar to change the speed' : ''}`}>
             {c.type === 'video' && c.src in lib && <Film className="tl-film" src={url(c.src)} sprites={lib[c.src]?.sprites} from={c.in} to={c.in + (c.end - c.at) * c.rate} />}
-            {(c.type === 'audio' || c.type === 'video') && c.src in lib && <Wave className="tl-wave" src={url(c.src)} peaks={lib[c.src]?.peaks} dur={lib[c.src]?.dur} from={c.in} to={c.in + (c.end - c.at) * c.rate} bottom />}
+            {c.type === 'image' && <div className="tl-film tl-still" style={{ backgroundImage: `url("${url(c.src)}&w=160")` }} />}
+            {(c.type === 'audio' || c.type === 'video') && c.src in lib && <Wave className="tl-wave" src={url(c.src)} peaks={lib[c.src]?.peaks} dur={lib[c.src]?.dur} from={c.in} to={c.in + (c.end - c.at) * c.rate} loop={!!c.loop} bottom />}
             {(() => { // its name and, off 1×, its speed (live while a bar edge is dragged): a bar over a video's frames, else on the block
               const r = drag?.id === c.id && drag.rate ? drag.rate : c.rate !== 1 && c.rate;
               const info = <><span className="tl-label">{labelOf(c)}</span>{r ? <span className="tl-speed" data-live={drag?.id === c.id && drag.rate ? '' : undefined}>{Math.round(r * 100) / 100}×</span> : null}</>;
-              return c.type === 'video' ? <div className="tl-bar">{info}</div> : info;
+              return c.type === 'video' ? <div className="tl-bar">{info}</div> : c.type === 'image' ? <div className="tl-bar tl-bar--still">{info}</div> : info; // a still's picture repeats along it, under the same name bar
             })()}
             {c.type === 'text' && <Pop text={labelOf(c)} at={c.at} end={c.end} />}
             {tin(c) > 0 && <span className="tl-tr" title={c.transition.type} />}
@@ -133,7 +134,7 @@ function edgeAt(e) {
   return r.width < 3 * EDGE ? null : x < EDGE ? 'start' : x > r.width - EDGE ? 'end' : null;
 }
 // Over a video's name bar, an edge changes its speed; below it, it trims.
-const inBar = (e) => { const bar = e.currentTarget.querySelector(':scope > .tl-bar'); return !!bar && e.clientY < bar.getBoundingClientRect().bottom; };
+const inBar = (e) => { const bar = e.currentTarget.querySelector(':scope > .tl-bar:not(.tl-bar--still)'); return !!bar && e.clientY < bar.getBoundingClientRect().bottom; };
 // Lights the edge a drag would change: data-edge says which, data-zone whether it trims or changes the speed.
 const edgeCursor = (e) => {
   const el = e.currentTarget, edge = e.type !== 'pointerleave' && edgeAt(e);
@@ -435,6 +436,12 @@ export default function Timeline({ doc, t, playing, comments, nums, lib, lit, ra
   const onGrab = useLatest(grab), mute = useLatest(onMute), remove = useLatest(onRemove), rename = useLatest(onRename), closeGap = useLatest(onCloseGap);
   const regroup = useLatest(() => { onGroup(picks); setPicks([]); }), ungroup = useLatest((names) => { onUngroup(names); const gone = new Set(names.map((n) => doc.tracks.find((x) => x.name === n)?.group)); setClosed((c) => c.filter((g) => !gone.has(g))); }), renameGroup = useLatest((g, to) => { onRenameGroup(g, to); setClosed((c) => c.map((x) => (x === g ? to : x))); });
 
+  // Comments' dots in time order, each nudged right (dx px) off the one before when they would touch.
+  const dots = [];
+  for (const n of [...comments].sort((a, b) => a.t - b.t || nums.get(a.id) - nums.get(b.id))) {
+    const x = (n.t / dur) * wide * zoom, prev = dots.at(-1);
+    dots.push([n, prev && x < prev[2] + 15 ? prev[2] + 15 - x : 0, Math.max(x, prev ? prev[2] + 15 : x)]);
+  }
   // The playhead, the skimmed moment and a stretch being picked: drawn over the tracks, and again in the ruler row,
   // which stays pinned on top as the tracks scroll under it.
   const marks = <>
@@ -470,8 +477,8 @@ export default function Timeline({ doc, t, playing, comments, nums, lib, lit, ra
           <Ruler dur={dur} pps={(wide * zoom) / dur} fps={doc.fps} />
           {marks}
           {comments.filter((n) => n.to > n.t).map((n) => <span key={`${n.id}-span`} className="tl-span" data-status={n.status} style={{ left: pct(n.t, dur), width: pct(n.to - n.t, dur) }} />)}
-          {comments.map((n) => (
-            <button key={n.id} type="button" className="tl-comment" data-id={n.id} data-pop data-status={n.status} data-lit={n.id === lit || undefined} style={{ left: pct(n.t, dur) }} title={n.text} aria-label={n.text} onClick={(e) => onPick(n, e.currentTarget.getBoundingClientRect())} onPointerEnter={() => onHover(n.id)} onPointerLeave={() => onHover(null)}>{nums.get(n.id)}</button>
+          {dots.map(([n, dx]) => (
+            <button key={n.id} type="button" className="tl-comment" data-id={n.id} data-pop data-status={n.status} data-lit={n.id === lit || undefined} style={{ left: dx ? `calc(${pct(n.t, dur)} + ${dx}px)` : pct(n.t, dur) }} title={n.text} aria-label={n.text} onClick={(e) => onPick(n, e.currentTarget.getBoundingClientRect())} onPointerEnter={() => onHover(n.id)} onPointerLeave={() => onHover(null)}>{nums.get(n.id)}</button>
           ))}
         </div>
       </div>

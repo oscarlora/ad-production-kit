@@ -138,15 +138,16 @@ export async function brandFolders(parent, brand, token, { exact = false } = {})
   return { all, contains, match: all.find((f) => f.name === brand) || (!exact && contains.length === 1 ? contains[0] : null) };
 }
 
-// A spec under workspaces/<WS>/<Brand>/: the spec, its workspace's Drive token and parent folder, and the
-// brand folder to look for (inputs/uploads.json drive.folder, else spec.brand).
+// A spec under workspaces/<WS>/<Brand>/: the spec, its workspace's Drive token and parent folder (the brand's
+// inputs/uploads.json drive.parents[spec.media], else <WS>_DRIVE_FOLDER), and the brand folder to look for
+// (drive.folder, else spec.brand).
 export async function driveForSpec(specPath) {
   const spec = JSON.parse(readFileSync(specPath, 'utf8'));
   const workspace = inferWorkspace(specPath).toUpperCase();
   if (!workspace) die('Run on a spec under workspaces/<Workspace>/<Brand>/... so the workspace can be inferred.');
-  const pinned = readUploads(specPath).drive?.folder;
-  const { token, folder: parent } = await driveToken(workspace, { needFolder: true });
-  return { spec, workspace, token, parent, brand: pinned || spec.brand, exact: !!pinned };
+  const { folder: pinned, parents } = readUploads(specPath).drive || {}, own = parents?.[spec.media];
+  const { token, folder } = await driveToken(workspace, { needFolder: !own });
+  return { spec, workspace, token, parent: own || folder, brand: pinned || spec.brand, exact: !!pinned };
 }
 
 // Missing folders exit listing what exists, or are created when `create` is set; with `plan` as well,

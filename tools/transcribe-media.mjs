@@ -4,15 +4,16 @@
 // --words: local Whisper's words (whisper.cpp) replace Gemini's text, the final transcript, written back
 // to the file's record when it has none yet. Without a kie key for a transcript it exits 3 (SKIP).
 
-import { writeFileSync, mkdirSync, existsSync, rmSync } from 'node:fs';
+import { writeFileSync, mkdirSync, existsSync, readFileSync, rmSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { typeOf, inferWorkspace, inferBrand, brandDirFrom, catalogPaths, readRecords, mergeRecord, hashFile, parseArgs, die, usage, REPO_ROOT } from './lib/catalog.mjs';
 import { analysisKeys, spend, spendText, ANALYSIS_MODEL } from './lib/analyze.mjs';
-import { audioTrack, transcribeAudio, toTranscript, vocabulary, alignWords } from './lib/transcribe.mjs';
+import { audioTrack, transcribeAudio, toTranscript, vocabulary, alignWords, timeWords } from './lib/transcribe.mjs';
 
 const HELP = `transcribe-media.mjs — audio/video clip -> transcript JSON
 
   node tools/transcribe-media.mjs --in <clip> [--out <json>] [--words] [--workspace <WS>]
+  node tools/transcribe-media.mjs --in <take> --script <text file> --out <json>
 
 Required:
   --in <path>              Audio or video file to transcribe
@@ -22,6 +23,8 @@ Optional:
   --words                  Words and their timings from local Whisper (for captions and cuts),
                            replacing Gemini's text
   --workspace <WS>         Workspace whose kie key to use when the input isn't under workspaces/<WS>/
+  --script <text file>     The text the clip reads (a script's voice take): times each of its words with
+                           local Whisper, no cloud call → { words:[{word,start,end}] }, one per word
 
 Transcripts: Gemini on kie.ai (<WS>_KIE_API_KEY; optional fallbacks when kie fails: <WS>_SUNRA_API_KEY,
 then <WS>_AI_GATEWAY_API_KEY).
@@ -45,6 +48,12 @@ async function main() {
   const kind = typeOf(input);
   if (kind !== 'audio' && kind !== 'video') die(`not an audio/video file: ${input}`);
   const out = a.out ? resolve(String(a.out)) : input.replace(/\.[^./]+$/, '') + '.transcript.json';
+  if (a.script) {
+    const words = readFileSync(resolve(String(a.script)), 'utf8').split(/\s+/).filter(Boolean);
+    mkdirSync(dirname(out), { recursive: true });
+    writeFileSync(out, JSON.stringify({ words: await timeWords(input, words) }) + '\n');
+    return console.error(`timed ${words.length} words → ${out}`);
+  }
 
   const ws = a.workspace ? String(a.workspace) : inferWorkspace(input);
   const keys = analysisKeys(a.workspace ? join(REPO_ROOT, 'workspaces', ws, '_') : input);

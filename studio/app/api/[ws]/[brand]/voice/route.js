@@ -1,9 +1,10 @@
 // A script's voice preview. Body: { ad, lines: [text], hook?, check? } voices the lines (tools/generate-voice.mjs) into
 // the ad's voice/ and returns { p, v }. With hook, the first line is voiced on its own and joined to the rest, a short
 // pause between, so switching hooks only voices the new hook. Each take is kept by its words, so only a change costs a
-// run. check: only say whether that preview exists ({} if not).
+// run. check: only say whether that preview exists ({} if not). Body { ad, take (its name), words }: the words' times in
+// that take ({ words: [{ word, start, end }] }, local Whisper via transcribe-media --script), kept beside it.
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { adDir } from '../../../../../lib/server/edit.js';
 import { brandPost, jsonRes } from '../../../../../lib/server/http.js';
@@ -46,6 +47,7 @@ const run = async (cmd, args) => {
 
 export const POST = brandPost(async (req, ctx) => {
   const body = await req.json().catch(() => ({}));
+  if (body.take) return timing(ctx, body);
   const ad = String(body.ad || ''), lines = (Array.isArray(body.lines) ? body.lines : []).map((l) => String(l).replace(/\s+/g, ' ').trim()).filter(Boolean);
   const dir = adDir(ctx.dir, ad);
   if (!dir) return jsonRes({ error: 'no such ad folder' }, 404);
@@ -74,3 +76,21 @@ export const POST = brandPost(async (req, ctx) => {
   }
   return res();
 });
+
+async function timing(ctx, body) {
+  const dir = adDir(ctx.dir, String(body.ad || '')), name = String(body.take), words = (Array.isArray(body.words) ? body.words : []).map(String).filter(Boolean);
+  if (!dir || !/^(voice|preview)-[0-9a-f]{10}$/.test(name)) return jsonRes({ error: 'no such take' }, 404);
+  const take = join(dir, 'voice', `${name}.mp3`), out = join(dir, 'voice', `${name}.words.json`), key = hash(words.join(' '));
+  if (!existsSync(take)) return jsonRes({ error: 'no such take' }, 404);
+  const kept = existsSync(out) && JSON.parse(readFileSync(out, 'utf8'));
+  if (kept?.key === key) return jsonRes({ words: kept.words });
+  try {
+    writeFileSync(`${out}.txt`, words.join('\n'));
+    await run(process.execPath, [join('tools', 'transcribe-media.mjs'), '--in', take, '--script', `${out}.txt`, '--out', out]);
+    const timed = JSON.parse(readFileSync(out, 'utf8')).words;
+    writeFileSync(out, JSON.stringify({ key, words: timed }) + '\n');
+    return jsonRes({ words: timed });
+  } catch (e) {
+    return jsonRes({ error: String(e.message || e) }, 502);
+  } finally { rmSync(`${out}.txt`, { force: true }); }
+}

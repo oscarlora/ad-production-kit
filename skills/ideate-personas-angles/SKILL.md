@@ -43,8 +43,8 @@ wrong); who they are (their identity or moment of life); head-to-head (versus th
 or a competitor gap. **One ad communicates one angle.** Sharpen each into a claim (e.g. "the
 product has no X → red is the new X").
 
-When the angle is how the product works, take it from the product file's "Why it works"
-(**research-brand**).
+Each angle uses one problem mechanism and its product mechanism from the product file's "Why it
+works" (**research-brand**); the same angle can run on different pairs.
 
 | angle | what it is + why it's relevant | fits | status |
 

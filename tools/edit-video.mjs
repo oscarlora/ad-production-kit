@@ -846,7 +846,7 @@ function duckCmd(p) {
 
 // ---------- review comments ----------
 // One file per comment in <ad>/comments/ (written by Studio, or lib/share.mjs from a review link): { id, t, to? (a stretch
-// from t to to), box?: [x, y, w, h] (fractions), text, plan, status, reply?, history?: [{ text, reply }] (earlier rounds of
+// from t to to), box?: [x, y, w, h] (fractions), clips?: [the names of the clips it is about], text, plan, status, reply?, history?: [{ text, reply }] (earlier rounds of
 // a comment the user replied to) }; one on an image has file (final/<name>) instead of t and plan; a review link's has
 // by (who wrote it) and share (its token).
 

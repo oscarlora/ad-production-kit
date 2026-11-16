@@ -1,5 +1,5 @@
 'use client';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { fileUrl } from '../../lib/client/api.js';
 import { IcArchive, IcCheck, IcPanelClose, IcPen, IcPlay, IcUp, IcX } from '../icons.js';
 
@@ -32,20 +32,37 @@ export function TextDisclosure({ ws, brand, label, file }) {
   );
 }
 
-// A comment field: Enter sends its text (onSend, when there is any) and closes it, Shift+Enter is a line break, Esc
-// closes it; with sendOnBlur, leaving it sends too. ref reaches the textarea; other props go to its box.
-export function Compose({ value, onChange, onSend, onClose, sendOnBlur, placeholder, ref, className = '', ...rest }) {
-  const send = () => { if (value.trim()) onSend(value.trim()); onClose(); };
+// The field that writes a new comment, the same everywhere: a pill naming what it is on (pill; set: something picked,
+// whose × calls onClear and goes back to the default), more pills after it for what else it is about (pills: [{ key,
+// label, onRemove }], each with its ×), then the text, flowing after them (on the next line when they leave too little
+// room), the send arrow in the corner. It grows with the text and pills up to about three times its height, then
+// scrolls. Enter sends (empty only with optional), Esc calls onClear and leaves the field. inputRef reaches the text.
+export function Composer({ pill, pillTitle, set, onClear, pills = [], onSend, inputRef, optional, autoFocus, placeholder = 'Write a comment' }) {
+  const [text, setText] = useState(''), own = useRef(null), field = inputRef || own;
+  useLayoutEffect(() => { const el = field.current; if (el) { el.style.height = 'auto'; el.style.height = `${el.scrollHeight}px`; } }); // as tall as its text, at its width now
+  const send = () => { const t = text.trim(); if (t || optional) { onSend(t); setText(''); } };
   return (
-    <div className={`ed__compose ${className}`.trim()} {...rest}>
-      <textarea
-        ref={ref} autoFocus rows={2} value={value} placeholder={placeholder}
-        onChange={(e) => onChange(e.target.value)} onBlur={sendOnBlur ? send : undefined}
+    <div className="ed__write" onClick={(e) => { if (!e.target.closest('button')) field.current?.focus(); }}>
+      <div className="ed__write-flow">
+        <span className="ed__pill" data-set={set || undefined} title={pillTitle}>
+          {pill}
+          {set && onClear && <button type="button" aria-label="Clear" title="Clear" onClick={onClear}><IcX /></button>}
+        </span>
+        {pills.map((p) => (
+          <span key={p.key} className="ed__pill" data-set title={p.label}>
+            <span className="ed__pill-text">{p.label}</span>
+            <button type="button" aria-label={`Remove ${p.label}`} title="Remove" onClick={p.onRemove}><IcX /></button>
+          </span>
+        ))}
+        <textarea
+        ref={field} className="ed__write-in" rows={1} autoFocus={autoFocus} value={text} placeholder={placeholder} onChange={(e) => setText(e.target.value)}
         onKeyDown={(e) => {
-          if (e.key === 'Escape') onClose();
+          if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); onClear?.(); e.currentTarget.blur(); }
           if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(); }
         }}
-      />
+        />
+      </div>
+      <button type="button" className="btn btn--primary ed__send" aria-label="Send comment" title="Send (Enter)" disabled={!text.trim() && !optional} onClick={send}><IcUp /></button>
     </div>
   );
 }
@@ -79,16 +96,16 @@ export const Messages = ({ msgs, action }) => msgs.map((m, i) => (
 // plays a done one's change; lit (an id, or a list) highlights the comments pointed at elsewhere and scrolls to the
 // first, onLit(id | null) tells which one the pointer is on; footer goes under the list (the add-a-comment field);
 // onHide (optional) adds a button that hides the list.
-export function Comments({ comments, focus, lit, onLit, onPick, onReview, onAction, lead, hint, footer, onHide }) {
+export function Comments({ comments, focus, lit, onLit, onPick, onReview, onAction, lead, hint, footer, onHide, byTime }) {
   const [showArchived, setShowArchived] = useState(false);
   const archived = comments.filter((n) => n.status === 'approved').reverse();
-  const open = openComments(comments);
+  const open = byTime ? openComments(comments).sort((a, b) => a.t - b.t) : openComments(comments);
   const ready = open.filter((n) => n.status === 'done');
   const list = showArchived ? archived : open;
   const approveAll = !showArchived && ready.length > 1;
   const lits = [lit].flat(), box = useRef(null);
-  const jump = list.find((n) => lits.includes(n.id))?.id;
-  useEffect(() => { box.current.querySelector(`[data-id="${jump}"]`)?.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); }, [lit]); // eslint-disable-line react-hooks/exhaustive-deps
+  const jump = list.find((n) => n.id === focus || lits.includes(n.id))?.id;
+  useEffect(() => { box.current.querySelector(`[data-id="${jump}"]`)?.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); }, [lit, focus]); // eslint-disable-line react-hooks/exhaustive-deps
   return (
     <section className="ed__comments" ref={box}>
       <div className="ed__comments-head">

@@ -53,6 +53,7 @@ export const IcUser = () => <svg {...base}><circle cx="12" cy="8" r="4" /><path 
 export const IcGrip = () => <svg {...base}><path d="M9 6h.01M9 12h.01M9 18h.01M15 6h.01M15 12h.01M15 18h.01" strokeWidth="3" /></svg>;
 export const IcUngroup = () => <svg {...base}><rect x="3" y="3" width="8" height="8" rx="1.5" /><rect x="13" y="13" width="8" height="8" rx="1.5" /><path d="M15 3h4a2 2 0 012 2v4M9 21H5a2 2 0 01-2-2v-4" strokeDasharray="2 2" /></svg>;
 export const IcTrash = () => <svg {...base}><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3" /></svg>;
+export const IcShape = () => <svg {...base}><rect x="4" y="6" width="16" height="12" rx="3" /></svg>;
 export const IcType = () => <svg {...base}><path d="M5 7V5h14v2M12 5v14M9 19h6" /></svg>;
 export const IcCursor = () => <svg {...base}><path d="M5 3l14 7-6 2-2 6z" /></svg>;
 export const IcSplit = () => <svg {...base}><path d="M12 3v18M8 8H4v8h4M16 8h4v8h-4" /></svg>;

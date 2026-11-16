@@ -16,7 +16,7 @@ import { clipType, endOf, keyed } from '../../engine/doc.js';
 import * as ops from '../../engine/ops.js';
 import { getJson } from '../../lib/client/api.js';
 import { clock } from '../../lib/client/format.js';
-import { IcCopy, IcMute, IcSound, IcTrash, IcX } from '../icons.js';
+import { IcCopy, IcMute, IcSound, IcSplit, IcTrash, IcX } from '../icons.js';
 import Trim from './Trim.js';
 
 const TRANSITIONS = ['cut', 'fade', 'dip', 'slide', 'push', 'wipe', 'zoom', 'blur', 'flip'];
@@ -42,6 +42,9 @@ const CLIP_LOOKS = [
   { radius: 999, border: { color: '#FFFFFF', width: 6 } },
   { border: { color: '#000000', width: 8 } },
 ];
+// A shape's kinds (its corners; a circle is also square), each a tile drawing it.
+const SHAPES = [['Rectangle', 0], ['Rounded', 24], ['Pill', 999], ['Circle', 999]];
+const shapeOf = (x) => { const r = x.radius ?? 0; return keyed(r) ? null : !r ? 'Rectangle' : r < Math.min(x.w ?? 0, x.h ?? 0) / 2 ? 'Rounded' : x.w === x.h ? 'Circle' : 'Pill'; };
 const LOOK_FONTS = 'https://fonts.googleapis.com/css2?family=Anton&family=Montserrat:wght@800&family=Playfair+Display:ital,wght@1,600&display=swap';
 // A look drawn small in CSS, close to how the engine draws it: a text's on "Aa", a picture's on a grey square.
 const clipCss = (k) => ({
@@ -296,6 +299,35 @@ function Looks({ kind, own, saved, onSave, onApply }) {
   );
 }
 
+// Replace: the brand's media library, searchable by what they show or say: videos and images for a picture, sounds for a
+// sound (the first 60 found); a click puts one in the clip's place.
+function Swap({ kind, swap }) {
+  const [open, setOpen] = useState(false), [recs, setRecs] = useState(null), [q, setQ] = useState('');
+  useEffect(() => { if (open && !recs) swap.list().then(setRecs, () => setRecs([])); }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
+  const words = q.toLowerCase().split(/\s+/).filter(Boolean);
+  const text = (r) => [r.file?.original, r.file?.name, r.text_in_media, r.analysis, ...(r.products || [])].join(' ').toLowerCase();
+  const kinds = kind === 'audio' ? ['audio'] : ['video', 'image'];
+  const hits = (recs || []).filter((r) => kinds.includes(r.file?.type) && words.every((w) => text(r).includes(w))).slice(0, 60);
+  return (
+    <div className="insp__swap insp__wide">
+      <button type="button" className="btn btn--mini" aria-expanded={open} onClick={() => setOpen(!open)}>{open ? 'Close the library' : 'Replace from the library'}</button>
+      {open && (
+        <>
+          <input className="field" autoFocus placeholder={kind === 'audio' ? 'Search sounds' : 'Search videos and images'} value={q} onChange={(e) => setQ(e.target.value)} />
+          <div className="insp__swap-grid" data-kind={kind}>
+            {recs == null ? <span className="insp__swap-note">Loading</span> : !hits.length ? <span className="insp__swap-note">Nothing found</span> : hits.map((r) => (
+              <button key={r.id} type="button" className="insp__swap-item" title={r.file.original || r.file.name} onClick={() => { swap.pick(r); setOpen(false); setQ(''); }}>
+                {kind === 'audio' ? <span className="insp__swap-name">{r.file.original || r.file.name}</span> : <img loading="lazy" src={swap.thumb(r)} alt="" />}
+                {r.file.duration > 0 && <span className="insp__swap-dur">{clock(r.file.duration)}</span>}
+              </button>
+            ))}
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
+
 // A section: its title, then its settings. `set` (given for the optional ones): whether it has a value; unset, it
 // stays closed until its + is pressed, and its − takes the value away again (onClear).
 function Sec({ title, set, onClear, children }) {
@@ -308,7 +340,9 @@ function Sec({ title, set, onClear, children }) {
   );
 }
 
-export default function Inspector({ clip: c, line, name, all, looks, onLooks, W, H, len, fonts, fontUrl, fontRoles, edit, src, saved, onSource, onDuplicate, onDelete, onClose }) {
+// onSplit: splits it at the playhead (false: the playhead is off it; null: not offered).
+// swap: { list() → the library's records, thumb(record) → its picture, pick(record) } puts a library file in its place.
+export default function Inspector({ clip: c, line, name, all, looks, onLooks, W, H, len, fonts, fontUrl, fontRoles, edit, src, saved, onSource, swap, onSplit, onDuplicate, onDelete, onClose }) {
   const b = line || c, count = all?.length || 1;
   // With several picked: only the settings every one of them has, and "Mixed" where their values differ.
   const picks = count > 1 ? all : [{ c, b }], every = (f) => picks.every((p) => f(p.c, p.b !== p.c ? p.b : null)), some = (f) => picks.some((p) => f(p.c));
@@ -336,6 +370,7 @@ export default function Inspector({ clip: c, line, name, all, looks, onLooks, W,
     <div className="insp">
       <div className="insp__head">
         <span className="insp__name">{count > 1 ? `${count} picked` : name}</span>
+        {onSplit != null && <button type="button" className="btn btn--mini btn--icon" aria-label="Split at the playhead" title={onSplit ? 'Split at the playhead (S)' : 'Move the playhead into the clip to split it'} disabled={!onSplit} onClick={onSplit || undefined}><IcSplit /></button>}
         {onDuplicate && <button type="button" className="btn btn--mini btn--icon" aria-label="Duplicate" title="Duplicate (⌘D)" onClick={onDuplicate}><IcCopy /></button>}
         <button type="button" className="btn btn--mini btn--icon" aria-label="Delete" title="Delete (⌫, with Shift its time too)" onClick={(e) => onDelete(e.shiftKey)}><IcTrash /></button>
         <button type="button" className="btn btn--mini btn--icon" aria-label="Close" title="Close (Esc)" onClick={onClose}><IcX /></button>
@@ -343,6 +378,20 @@ export default function Inspector({ clip: c, line, name, all, looks, onLooks, W,
       {count === 1 && (c.type === 'text' || line) && (
         <Sec title="Text">
           <Text value={b.text} onSave={(v) => edit((d, ref) => (ref.length === 3 ? ops.lineText(d, ref, v) : ops.set(d, ref, 'text', v)))} />
+        </Sec>
+      )}
+      {every((x) => x.type === 'rect') && (
+        <Sec title="Shape">
+          <div className="ed__shapes insp__wide" role="group" aria-label="Shape">
+            {SHAPES.map(([kind, radius]) => (
+              <button key={kind} type="button" className="ed__shape" aria-pressed={every((x) => shapeOf(x) === kind)} onClick={() => edit((d, ref) => {
+                const x = ops.get(d, ref.slice(0, 2));
+                if (x.type !== 'rect') return;
+                ops.set(d, ref.slice(0, 2), 'radius', radius || null);
+                if (kind === 'Circle') { const s = Math.min(x.w ?? 0, x.h ?? 0); ops.set(d, ref.slice(0, 2), 'w', s); ops.set(d, ref.slice(0, 2), 'h', s); }
+              })}><i data-kind={kind} />{kind}</button>
+            ))}
+          </div>
         </Sec>
       )}
       <Sec title="Timing">
@@ -356,12 +405,19 @@ export default function Inspector({ clip: c, line, name, all, looks, onLooks, W,
           <Num k="Scale" unit="%" {...mix((x) => x.scale)} dflt={1} mul={100} min={1} onSet={set('scale', true)} />
           <Num k="Angle" unit="°" {...mix((x) => x.rotate)} dflt={0} onSet={set('rotate', true)} />
           <Num k="Opacity" unit="%" {...mix((x) => x.opacity)} dflt={1} mul={100} min={0} max={100} onSet={set('opacity', true)} />
+          {every((x) => x.type === 'rect') && (
+            <>
+              <Num k="W" unit="px" {...mix((x) => x.w)} min={1} step={2} onSet={set('w', true)} />
+              <Num k="H" unit="px" {...mix((x) => x.h)} min={1} step={2} onSet={set('h', true)} />
+            </>
+          )}
         </Sec>
       )}
       {every((x) => ops.lookKind(x) === 'clip') && (
         <>
           <Sec title="Style">
             <Looks kind="clip" own={ownClip} saved={looks.clip} onSave={(l) => onLooks('clip', l)} onApply={(k) => edit((d, ref) => ops.restyle(d, ref.slice(0, 2), k, 'clip'))} />
+            {every((x) => x.type === 'rect') && <Color k="Fill" {...mixC((x) => x.color)} dflt="#000000" onSave={set('color', true)} />}
             <Num k="Corners" unit="px" {...mix((x) => x.radius)} dflt={0} min={0} step={2} onSet={look('radius')} />
           </Sec>
           <Sec title="Frame" set={some((x) => x.border)} onClear={() => look('border')(null)}>
@@ -421,6 +477,7 @@ export default function Inspector({ clip: c, line, name, all, looks, onLooks, W,
               <button type="button" className="chip" aria-pressed={every((x) => x.flip)} title="Mirror left to right" onClick={() => set('flip')(every((x) => x.flip) ? null : true)}>Flip</button>
             </div>
           )}
+          {swap && <Swap kind={c.type} swap={swap} />}
           {media && every((x) => !(x.rate < 0.1)) && <Num k="Speed" unit="×" {...mix((x) => x.rate)} step={0.05} min={0.25} max={4} onSet={(v, live) => edit((d, ref) => ops.speed(d, ref, v), live)} />}
           {media && count === 1 && <Trim key={c.id} clip={c} src={src} saved={saved} onApply={onSource} />}
         </Sec>

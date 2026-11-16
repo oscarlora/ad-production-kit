@@ -219,9 +219,10 @@ const under = (dir, ...types) => (f) => f.rel.startsWith(`${dir}/`) && (!types.l
 const any = (...preds) => (f) => preds.some((p) => p(f));
 const EXPORTED = any(ROOT_VIDEO, under('final', 'video')); // edit-video exports to final/
 // Each step lists the files that evidence it (and optionally record fields); optional steps show only when they have files.
-// A step with a section shows those sections of the newest root .md (the brief); pick narrows them to matching blocks, cols to matching table columns.
+// A step with a section shows those sections of the newest root .md (the brief); pick narrows them to matching blocks, cols to matching table columns;
+// whole shows a brief without that section in full (older ads).
 // Every ad's brief opens with its concept section (block format: open-studio).
-const CONCEPT = { key: 'concept', label: 'Concept', section: /^concept/i, pick: /^(\*\*(Concept|Product|Persona|Angle|Message|For|Format|Style|Cast|Concept Overview|Reference|Why this \w+|User's notes)(:|\*\*$))/ };
+const CONCEPT = { key: 'concept', label: 'Concept', section: /^concept/i, pick: /^(\*\*(Product|Persona|Angle|Message|For|Format|Style|Cast|Concept Overview|Reference|Why this \w+)(:|\*\*$))/ };
 const SCRIPT_TABLE = { section: /^(lines to camera|voice ?over|hooks|script)/i, pick: /^\|/ };
 // Whether a brief has a step's section (with a block it picks), and the view that shows it.
 const hasSection = (blocks, def) => !!def.section && inSections(blocks, def.section).some((on, i) => on && (!def.pick || def.pick.test(blocks[i].src)));
@@ -258,7 +259,7 @@ const FAMILIES = {
     { key: 'edit', label: 'Edit', files: EXPORTED },
   ],
   voice: [ // voiceover / audio-story ads (generate-voice)
-    { key: 'script', label: 'Script', files: any(ROOT_MD, under('voice', 'txt')) },
+    { key: 'script', label: 'Script', ...SCRIPT_TABLE, whole: true, files: under('voice', 'txt') },
     { key: 'voice', label: 'Voice', files: under('voice', 'audio') },
     { key: 'broll', label: 'B-roll', optional: true, files: under('broll', 'image', 'video') },
     { key: 'export', label: 'Export', files: ROOT_EXPORT },
@@ -267,7 +268,7 @@ const FAMILIES = {
     { key: 'profile', label: 'Profile', optional: true, files: (f) => f.rel === 'references/profile.md' }, // an ad for a known creator: their profile, reels as media blocks
     CONCEPT,
     { key: 'script', label: 'Script', ...SCRIPT_TABLE, cols: /^(scene|lines?|talking points)$/i },
-    { key: 'storyboard', label: 'Storyboard', section: /^(lines to camera|voice ?over|slides|b-?roll|editor clips|visuals)/i, pick: /^\|/, files: under('slides', 'image') },
+    { key: 'storyboard', label: 'Storyboard', script: true, section: /^(lines to camera|voice ?over|slides|b-?roll|editor clips|visuals)/i, pick: /^\|/, files: under('slides', 'image') },
     { key: 'brief', label: 'Brief', files: any(ROOT_MD, (f) => /^analysis\.md$/i.test(f.rel)) },
     { key: 'footage', label: 'Footage' }, // footage.json, filled in adWorkflow
     { key: 'edit', label: 'Edit', files: ROOT_VIDEO },
@@ -282,7 +283,7 @@ const FAMILIES = {
     { key: 'edit', label: 'Edit', files: EXPORTED },
   ],
   video: [ // other generated video (explainer)
-    { key: 'script', label: 'Script', files: any(ROOT_MD, (f) => f.rel === 'script.md', under('voice', 'txt')) },
+    { key: 'script', label: 'Script', ...SCRIPT_TABLE, whole: true, files: any((f) => f.rel === 'script.md', under('voice', 'txt')) },
     { key: 'voice', label: 'Voice', optional: true, files: under('voice', 'audio') },
     { key: 'look', label: 'Look', optional: true, files: (f) => f.type === 'image' && f.rel.includes('/') && !/^(drafts|final|clips|reference)\//.test(f.rel) },
     { key: 'clips', label: 'Clips', files: under('clips', 'video') },
@@ -315,13 +316,14 @@ function genericSteps(brandDirAbs, family, files, rec) {
   const steps = [];
   for (const def of defs) {
     const sec = hasSection(blocks, def);
-    const own = [...(sec ? [brief] : []), ...(def.files ? files.filter(def.files) : [])];
+    const own = [...(sec || (def.whole && brief) ? [brief] : []), ...(def.files ? files.filter(def.files) : [])];
     const fields = own.length ? [] : (def.fields?.(rec) || []).filter(([, v]) => v);
     const extra = def.panel?.(rec, brandDirAbs) || null;
     if (def.optional && !own.length) continue;
     steps.push({
       key: def.key,
       label: def.label,
+      ...(def.script ? { script: true } : {}), // its tables with a Line column show their spoken length and voice
       done: !!(own.length || fields.length || extra || def.done?.(rec)),
       panel: { ...extra, ...(fields.length ? { fields } : {}), ...(own.length ? { files: present(own, files, brandDirAbs) } : {}), ...(sec ? { view: viewOf(def) } : {}) },
     });

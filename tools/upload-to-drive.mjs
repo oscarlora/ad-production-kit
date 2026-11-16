@@ -15,7 +15,8 @@ const HELP = `upload-to-drive.mjs — upload approved ad files to <workspace Dri
     --archive  move same-named files to the group's "Archived" folder first (revisions)
 
 Spec: skills/upload-ads; the workspace and brand come from its path. Group folder = driveSubfolder,
-else name. Brand folder = the brand's inputs/uploads.json drive.folder (exact), else spec.brand.`;
+else name. Brand folder = the brand's inputs/uploads.json drive.folder (exact), else spec.brand, inside drive.parents[media]
+when it has one, else <WS>_DRIVE_FOLDER.`;
 const args = parseArgs(process.argv.slice(2), { flags: ['list', 'confirm', 'create', 'archive'], help: HELP });
 const specPath = args._[0];
 if (!specPath) usage(HELP);

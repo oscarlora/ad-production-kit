@@ -56,7 +56,7 @@ export function editInfo(dir) {
   return { plans, comments, export: exp };
 }
 
-// comment: { id?, t, to? (a stretch), box?, text, plan } on the video, or { id?, file, quote, text, edit? } on a .md or footage.json (file
+// comment: { id?, t, to? (a stretch), box?, clips? (the names of the clips it is about), text, plan } on the video, or { id?, file, quote, text, edit? } on a .md or footage.json (file
 // relative to the ad folder; on footage.json, quote is the scene and check the checklist point it replies on); edit: { where, from, to } is the user's own change to it, so the agent brings what depends on it in step.
 // deleted: the change deleted rows, a column or blocks (to is ''). Another edit of the same spot joins its open comment (keeping the first from); one that undoes it removes the comment. Deletions never join.
 // Returns the saved comment (null when removed).
@@ -78,7 +78,7 @@ export function saveComment(dir, comment) {
   const box = Array.isArray(comment.box) && comment.box.length === 4 && comment.box.every((x) => Number.isFinite(x) && x >= 0 && x <= 1) ? comment.box.map((x) => +x.toFixed(4)) : null;
   const out = file
     ? { ...prev, id, file, quote: String(comment.quote || prev.quote || '').slice(0, 1000), text, ...(edit && { edit }), ...(deleted && { deleted }), ...(comment.check && { check: String(comment.check).slice(0, 20) }), status: 'open', at }
-    : { ...prev, id, t: +t.toFixed(3), box, text, plan: String(comment.plan || prev.plan || 'edit.json'), status: 'open', at };
+    : { ...prev, id, t: +t.toFixed(3), box, text, plan: String(comment.plan || prev.plan || 'edit.json'), ...(Array.isArray(comment.clips) && comment.clips.length && { clips: comment.clips.slice(0, 20).map((c) => String(c).slice(0, 200)) }), status: 'open', at };
   const to = Number(comment.to);
   if (!file) { if (Number.isFinite(to) && to > t + 0.01) out.to = +to.toFixed(3); else delete out.to; }
   delete out.reply;

@@ -45,3 +45,5 @@ vary the vibe. Under dialogue, prefer instrumental or vocal-light.
   low-passed copy of the same track, in sync on its own track, and back to clear on the answer.
   Land the track's strong moments (accents, re-entries; find them on an onset envelope) on the
   turns and the product shot, moving the music only by whole beats at a cut that hides the jump.
+  Measure its beat grid from the loud hits (bar downbeats) across the whole stretch used and check
+  it lands on the drop: a tempo estimate alone drifts off the beat within a few bars.

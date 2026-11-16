@@ -82,7 +82,8 @@ change to V1's. A version spliced from stretches (`recut`, or a line inserted fr
 zoom keyframes set again per stretch, every keyframed track moved with its clips, and a `frames` sheet
 across each join.
 
-- **Cuts and pacing** — shots on the voiceover's lines (`place`); `cut` removes a stretch (a pause,
+- **Cuts and pacing** — shots on the voiceover's lines (`place`); cut to music: a music-led stretch cuts on
+  the downbeats, and under a voiceover each shot cuts on the half-beat at or just before its word, never after it; `cut` removes a stretch (a pause,
   a line) from every track and closes the gap, captions and keyframes included; `move` puts a line
   (every track's layers over it) at another cut, to reorder lines. For a real speaker
   (UGC, talking head), `tighten` takes out every breath, lead-in and pause by waveform, guarded by the

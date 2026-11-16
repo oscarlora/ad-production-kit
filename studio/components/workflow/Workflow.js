@@ -226,7 +226,7 @@ function Panel({ ws, brand, step, data }) {
       {pn.storyboard && storyboard && <Storyboard ws={ws} brand={brand} sb={storyboard} />}
       {pn.sheets && <Sheets ws={ws} brand={brand} sheets={pn.sheets} />}
       {pn.voices && <Voices ws={ws} brand={brand} ad={data.folder} takes={pn.voices} />}
-      {pn.files && <Files ws={ws} brand={brand} ad={data.folder} files={pn.files} view={pn.view} script={step.key === 'script'} comments={data.comments || []} />}
+      {pn.files && <Files ws={ws} brand={brand} ad={data.folder} files={pn.files} view={pn.view} script={step.key === 'script' || step.script} comments={data.comments || []} />}
       {pn.footage && footage && <Footage ws={ws} brand={brand} ad={data.folder} footage={footage} comments={data.comments || []} />}
     </section>
   );

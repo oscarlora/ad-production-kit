@@ -77,17 +77,18 @@ and nav buttons. A dashed border means empty or a draft.
 - **Markdown editor** `.mde`: rendered markdown, edited as it reads: a clicked block or table cell becomes editable
   in place (bold, italic, links, lists; code, front matter and rules as raw text), framed by a hairline (a cell by a 1.5px `--fg` frame with `--radius-sm`,
   floating a little past its edges); a labeled line edits as its title and its text; only comments edit as raw text. Grips (`--faint`) sit in a margin outside the content and show on hover: left of a block; for a table, the
-  hovered column's in a strip above the header, the hovered row's in a left gutter. Table columns wrap between
-  8rem and 20rem (the row label 5–9rem) until a header's right edge is dragged (a 2px `--line-strong` line on hover,
+  hovered column's in a strip above the header, the hovered row's in a left gutter. Table columns fit their
+  content, wrapping at 20rem (40rem in a two-column table; the row label 5–9rem) until a header's right edge is dragged (a 2px `--line-strong` line on hover,
   `col-resize` cursor; a double click resets), and a wider table scrolls sideways.
   A 2px `--fg` line marks where a drag drops; hovering a grip shades its row or column. A clicked grip selects its block, row or column (`--fill`; a drag across rows or Shift+click selects several) and opens a
   floating menu (`--shadow-float`), Delete last under a hairline. A script table ends with its word count and spoken time
   (estimated, or the voice take's own length once there is one), each after a muted icon; the hook in that sentence is
   a bold word that opens a list; one mini button on its
-  right is the voice: Generate voice, then play / pause with the time ("0:12 / 2:09"), Regenerate voice once the script
-  changes; no player controls. Selected text gets a floating Comment button; comments on the text list
-  beside it past a full-height hairline, like the editor's, their quotes marked with `--fill-strong` and an underline;
-  a panel icon in their head hides them (remembered), and a mini button at the top right brings them back.
+  right is the voice: Generate voice, then play / pause with the time ("0:12 / 2:09"), the button filling `--raised` as it plays and dragged across to go back or forward, and the word being said lit `--fg` on `--bg` in the table as it plays (karaoke: the take's own word times, from local Whisper once per take), Regenerate voice once the script
+  changes; no other player controls. Comments on the text list beside it past a full-height hairline, the editor's
+  panel (the same list and field): their quotes marked with `--fill-strong` and an underline; selected text (or rows
+  picked, their menu's Comment) becomes the field's pill, else "This page"; a panel icon in their head hides them
+  (remembered), and a mini button at the top right brings them back.
 - **Pages** `.pages-*`: the index is the Workflow list's rows (title, file, updated) under a group label; an open
   page puts every page in a `--bg-subtle` sidebar on its left (16rem; drag the hairline between them to resize it,
   a double click resets), sticky under the bar, its groups collapsible
@@ -95,18 +96,24 @@ and nav buttons. A dashed border means empty or a draft.
   editor below, its file and updated time as a muted line above with an Open file mini button.
 - **Footage step** `.ft-*`: a `--fill` verdict box, then one row per scene: its clip (sticky, a dashed empty frame
   when missing) beside the scene name, a status dot once called, a ticked count, and its checks as shadow-bordered
-  cards, then Approve / Reshoot mini buttons. A card is a check box beside what was asked, over its thread.
+  cards, then Approve / Reshoot mini buttons. A card is a check box beside what was asked, over its thread; its Comment opens the shared comment field under it, the check's name as the pill (Reshoot opens one with a Reshoot pill, its text optional).
   Result icons (passed, the edit fixes it, reshoot) are `--muted`, never status colors.
-- **Comments** `.ed__comments` (the editor's and a brief's): the count on the left, then Approve all and a plain
+- **Comments** `.ed__comments` (the editor's and every page's, one component; a new one is written in the shared field, `Composer`: a pill for what it is on, then the text, the send arrow in its corner): the count on the left, then Approve all and a plain
   archive icon (no background) that shows the approved ones, then one bordered card per comment (no fill): what it's
   on (its number and time, or the quote), its stage as a dot and word (Waiting, Working on it, Ready to review), and
   its rounds as a chat thread. A comment ready to review gets mini buttons on the right: Approve (primary), Watch
   change; Edit (while waiting) and Delete show on hover. Picked, it gets a dark ring and a reply field at its bottom, always
   open (the new comment's field and send arrow); a reply is the user's next bubble and reopens the comment. Hovered or
-  pointed at from the timeline, a card lifts. The editor has no list: a comment is a small numbered dot on
-  the timeline's ruler (grey, blue once seen, green when done; white when lit) and, when it marks a spot, a numbered circle there on the frame (while that moment shows); a click on
-  either opens it in a popover there (the popover is its card: no border or ring of its own). A new comment without a spot (N) is written in a popover over the
-  ruler, its round primary send arrow inside on the right, dimmed while empty. In Comment mode, dragging along the timeline's ruler
+  pointed at from the timeline, a card lifts. In the editor the list is a panel (`--bg`, a hairline from the preview)
+  right of the frame (under it on a narrow window), in time order; its head's
+  panel icon hides it and the Comment tool brings it back; its left edge drags its width (the same hover grip, a double click back to 320px), holding at 240px and then snapping shut past that, and snapping open at 240px when dragged back; closed, the preview's right edge drags it out. Each comment is also a small numbered dot on the timeline's
+  ruler (grey, blue once seen, green when done; white when lit; dots at one moment sit side by side) and, when it marks
+  a spot, a numbered circle there on the frame (while that moment shows); a click on either picks its card. At the
+  panel's foot one field writes a new comment (N): on the playhead's moment, or on what Comment mode marked (a spot
+  dragged on the frame, a white outline with a dark hairline either side; or a stretch), shown as a pill at the start
+  of the field, the text flowing after its pills (on a line of its own when they leave under half the width); the field
+  grows with them up to about three times its height, then scrolls (`--raised`, the playhead's time in `--muted`, following it; a marked stretch or spot in `--fg` with
+  an × back to the playhead), then a pill for each clip picked (a click replaces it, Shift or ⌘ adds one; each with its ×), sent with the comment as the clips it is about. In Comment mode, dragging along the timeline's ruler
   picks a stretch for it: a faint `--fg` band with hairline edges over every track, its edges snapping
   to block edges (with Shift, as the playhead does, always to the nearest); a comment on a stretch draws a
   thin line along it through its dot. The ruler is the timeline's only head row, pinned on top as the tracks scroll under it.
@@ -141,22 +148,25 @@ and nav buttons. A dashed border means empty or a draft.
   feed crops it can be cut to, then (9:16 only) Meta's Reels safe zone, then off.
 - **Editing by hand** (the editor): the frame's tools sit under it, centered, icons in one segmented track with
   their keys in the tooltips: the two modes (Select, Comment with its open count), a hairline, then what acts at the
-  playhead (Add text, Split), a hairline, the guides button. In the preview's top left corner a track holds the versions (V1, V2, …, when there are several); in its top right, Export (a download icon, its percent while it runs, then an icon that opens the video) and the gear for the edit's own settings. The mode switches what the frame does. **Select**: a click on the frame
+  playhead (Text and Shape, modes too: a click on the frame places it there, a drag marks its area, dashed while marked. It lands at the playhead, picked, its settings open and the mode back to Select. A text takes the area's width and is typed in its settings' Text box; a shape fills the area (a click: the usual size around it), white on a track just under the top text track, and its settings open on Shape, four tiles each drawing a kind (Rectangle, Rounded, Pill, Circle) where a text's open on Text), a hairline, the guides button. A shape's settings add Fill (in Style) and W and H (in Layout). The same bar holds, at its left end, the versions (V1, V2, …, when there are several) and, at its right, Export (a download icon, its percent while it runs, then an icon that opens the video) and the gear for the edit's own settings: nothing sits over the picture. An error floats at the top center as a dismissable pill. The mode switches what the frame does. **Select**: a click on the frame
   picks the top clip there and opens its inspector.
-  **Comment**: the frame marks spots. The side always lists the comments. Picking a clip or a comment anywhere switches to
-  its mode (V and C too). A click on nothing lets go of the picked block; Shift or ⌘ click picks several, as does a box dragged from an empty spot of the lanes (a faint `--fg` fill, hairline edge; letting go opens their settings over it); their settings show only what all of them have, "Mixed" (as a placeholder) where their values differ, and a change goes to all of them. A click picks a timeline block (a dark ring); its
+  **Comment**: the frame marks spots, written in the comments panel. Picking a clip or a comment anywhere switches to
+  its mode (V and C too). A click on nothing lets go of the picked block; Shift or ⌘ click picks several, as does a box dragged from an empty spot of the lanes (a faint `--fg` fill, hairline edge; letting go opens their settings over it); their settings show only what all of them have, "Mixed" (as a placeholder) where their values differ, and a change goes to all of them. A video block shows its frames and an image block its picture, repeated along it, each under a name bar. A click picks a timeline block (a dark ring); its
   middle drags to move (onto another track's row, which tints, or the ruler's for a new top track; a video or sound in a run of touching clips, along its own track, carries its whole stretch of the edit, every track's layers over it, to the cut nearest the pointer, marked by a 2px `--fg` line, so lines swap places), its edges to trim (never over another clip on its track: it lands in the nearest free stretch; trimming a video or sound in a sequence moves what follows), snapping to block edges and the playhead; a picked clip is outlined on the frame and drags there
-  to place it, its center snapping to the frame's and to other clips', a hairline guide showing each. The pointer over the timeline skims: the preview shows that moment under a faint `--muted` line, the playhead staying put (a click on an empty lane moves it there; between two blocks, where no video or sound plays on another track, it also picks that gap: a faint band with a small `--fg` Close gap pill, which, or Delete, takes the gap's time out of every track, and a trim that shortens a clip picks the gap it leaves). A track's name drags up or down to reorder the tracks, a 2px `--fg` line marking where it lands (between two tracks of a group it joins it; away from its group it leaves it); a click on it picks it (tinted `--fill`; Shift or ⌘: several), and with two or more picked a small `--fg` Group pill (⌘G) puts them in a group, ⇧⌘G takes them out. A group is a folder row over its tracks, which indent under it on a hairline guide: a chevron folds them into its row (their blocks shown small there), its eye and speaker act on all of them, its name drags the group and renames on a double click, and hovered it shows Ungroup; hovered, a bin at its end deletes the track; a double click types over the name. The timeline's top edge resizes it (a short grip bar in its middle stands out above the line), from its top row to all its tracks and never taller; a double click on it collapses it to its top row or opens it back. Pinch or ⌘-scroll zooms the timeline (+ / -, Shift+Z to fit) from the whole edit down to single frames, the ruler's labels and ticks following (a mark off a whole second reads as its frame, "12f"), which then scrolls under the track names.
+  to place it, its center snapping to the frame's and to other clips', a hairline guide showing each. The pointer over the timeline skims: the preview shows that moment under a faint `--muted` line, the playhead staying put (a click on an empty lane moves it there; between two blocks, where no video or sound plays on another track, it also picks that gap: a faint band with a small `--fg` Close gap pill, which, or Delete, takes the gap's time out of every track, and a trim that shortens a clip picks the gap it leaves). A track's name drags up or down to reorder the tracks, a 2px `--fg` line marking where it lands (between two tracks of a group it joins it; away from its group it leaves it); a click on it picks it (tinted `--fill`; Shift or ⌘: several), and with two or more picked a small `--fg` Group pill (⌘G) puts them in a group, ⇧⌘G takes them out. A group is a folder row over its tracks, which indent under it on a hairline guide: a chevron folds them into its row (their blocks shown small there), its eye and speaker act on all of them, its name drags the group and renames on a double click, and hovered it shows Ungroup; hovered, a bin at its end deletes the track; a double click types over the name. The timeline's top edge resizes it (hovered, a short grip bar shows in its middle), from its top row to all its tracks and never taller; a double click on it collapses it to its top row or opens it back. Pinch or ⌘-scroll zooms the timeline (+ / -, Shift+Z to fit) from the whole edit down to single frames, the ruler's labels and ticks following (a mark off a whole second reads as its frame, "12f"), which then scrolls under the track names.
   Every change shows at once and undoes with ⌘Z.
 - **Inspector** `.insp`, in a popover `.pop`: settings show only when asked for, floating by what was clicked so the
   page stays the preview, its bar, the comments and the timeline. A click on a timeline block opens it over the block,
   growing upward; a click on a clip on the frame opens it beside the frame; the gear by Export opens the edit's own
   (frame size with ratio presets, background, frame rate, loudness) under itself. Esc, its ×, or a press outside
-  closes it; a drag never opens it. A clip's has its name with Duplicate, Delete and Close, then one hairline-divided section per
+  closes it; a drag never opens it. A clip's has its name with Split (at the playhead, dimmed when it is off the clip), Duplicate, Delete and Close, then one hairline-divided section per
   setting (Text, Timing, Layout, Style, Media, Volume), two fields a row; the optional ones (a text's Stroke,
   Background and Shadow; Fade, Animation, Transition) are a muted title with a + that adds them, then a − that takes
   them away. Style opens with its templates, a row of small black tiles each drawing "Aa" in a look (a picture's or shape's: a grey square with its corners, frame and shadow) (the brand's saved styles first, an × on hover removing one); a click applies one. A picked text whose look is new leads the row as a dashed Save tile. A color is a `.num` with its hex to type and a swatch that opens a small floating row: the brand's colors (from its DESIGN.md), then Custom for the browser's picker; the font is a `.num` that searches Google Fonts' families as it is typed. A number is one field `.num`, which drags sideways anywhere on it to change
   the value live (a click types it): its label, the value right-aligned, a faint unit; a keyframed one reads "keyed"; one off its default has its label in `--fg`, and a double click on the label resets it.
+- **Replace** `.insp__swap` (a picture's or sound's inspector, under Media): a mini button opening the brand's media library
+  in place: a search field, then a scrolling three-column grid of thumbnails, videos and images alike for a picture (a list of names for
+  sounds), the first 60 found, a video's with its length; a click puts that file in the clip's place, keeping its spot, length and look.
 - **Source strip** `.trim` (a media clip's inspector, under Media): its whole source as two strips (frames, waveform), and the
   part it plays as a dark-edged selection over both to drag (edges, or the middle to slide); letting go saves and plays the new cut.
 - **Notice** `.notice`: a `--fill` box in a side panel, for something to act on (an unnamed person to name).

@@ -16,7 +16,7 @@ import { blockKind, inSections, mediaItems, parseDoc, serializeDoc, tableCells, 
 import { IcClock, IcGrip, IcPanelOpen, IcPause, IcPlay, IcSound, IcText } from '../icons.js';
 import Player from '../Player.js';
 import Markdown, { Inline } from './Markdown.js';
-import { Compose, Comments, openComments, useFileText } from './parts.js';
+import { Comments, Composer, openComments, useFileText } from './parts.js';
 import RichText from './rich.js';
 
 const SAVE_MS = 300;
@@ -54,15 +54,6 @@ function useCommentMarks(root, comments, focus, doc) {
     CSS.highlights.set('mde-comment-focus', new Highlight(...focused));
     return () => { CSS.highlights.delete('mde-comment'); CSS.highlights.delete('mde-comment-focus'); };
   }, [root, comments, focus, doc]);
-}
-
-// The floating "Comment" button over a text selection, then the comment field: { quote, x, y, writing?, text? }.
-function CommentField({ ask, setAsk, onSave }) {
-  const style = { left: Math.min(ask.x, window.innerWidth - 336), top: ask.y };
-  if (!ask.writing) {
-    return <button type="button" className="btn btn--mini mde__ask" style={style} onMouseDown={(e) => e.preventDefault()} onClick={() => setAsk({ ...ask, writing: true, text: '' })}>Comment</button>;
-  }
-  return <Compose className="mde__compose" style={style} placeholder="Leave a comment for the agent" value={ask.text} onChange={(text) => setAsk({ ...ask, text })} onSend={(text) => onSave(ask.quote, text)} onClose={() => setAsk(null)} />;
 }
 
 // Remote blocks take the ids of identical local ones, so unchanged blocks stay put.
@@ -114,14 +105,43 @@ const rowLabel = (r) => (r[0] || '').replace(/\*/g, '').trim();
 function spoken(rows, hookAt) {
   const col = rows[0].findIndex((h) => /^line$/i.test(h.replace(/\*/g, '').trim()));
   if (col < 0) return null;
-  const body = rows.slice(1).filter((r) => !isRule(r));
-  const isHook = (r) => /^hook/i.test(rowLabel(r));
+  const body = rows.map((r, i) => ({ r, i })).slice(1).filter((x) => !isRule(x.r));
+  const isHook = (x) => /^hook/i.test(rowLabel(x.r));
   const hooks = body.filter(isHook);
-  const lines = [hooks[hookAt] || hooks[0], ...body.filter((r) => !isHook(r))].filter(Boolean)
-    .map((r) => cellText(r[col]).replace(/[*_`]/g, '').replace(/\s+/g, ' ').trim()).filter(Boolean);
-  const words = lines.flatMap((l) => l.split(' ')).filter((w) => /[\p{L}\p{N}]/u.test(w)).length;
+  const said = [hooks[hookAt] || hooks[0], ...body.filter((x) => !isHook(x))].filter(Boolean)
+    .map((x) => ({ i: x.i, text: cellText(x.r[col]).replace(/[*_`]/g, '').replace(/\s+/g, ' ').trim() })).filter((x) => x.text);
+  const lines = said.map((x) => x.text), words = lines.flatMap((l) => l.split(' ')).filter((w) => /[\p{L}\p{N}]/u.test(w)).length;
   const s = Math.round(words / PACE);
-  return { words, lines, time: s < 60 ? `${s} s` : `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`, hooks: hooks.map(rowLabel) };
+  // cells: [row, column] of each line voiced, in order
+  return { words, lines, cells: said.map((x) => [x.i, col]), time: s < 60 ? `${s} s` : `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`, hooks: hooks.map((x) => rowLabel(x.r)) };
+}
+
+// Karaoke: the voiced words in the script's cells as shown, in order ([{ el, word, from, to }], character offsets in
+// the cell's text); a dialogue label ("FRIEND (OFF CAMERA):") isn't said.
+const SAID_LABEL = /\b[A-Z]{2,}(?: [A-Z]{2,})*(?: \([^)]*\))?:\s*/g;
+function saidWords(box, cells) {
+  const out = [];
+  for (const [r, c] of cells) {
+    const el = box?.querySelector(`.mde__cell[data-r="${r}"][data-c="${c}"]`);
+    if (!el) continue;
+    const text = el.textContent, skip = [...text.matchAll(SAID_LABEL)].map((m) => [m.index, m.index + m[0].length]);
+    for (const m of text.matchAll(/\S+/g)) {
+      if (/[\p{L}\p{N}]/u.test(m[0]) && !skip.some(([a, b]) => m.index >= a && m.index < b)) out.push({ el, word: m[0], from: m.index, to: m.index + m[0].length });
+    }
+  }
+  return out;
+}
+// A Range over characters [from, to) of an element's text, across its text nodes.
+function textRange(el, from, to) {
+  const range = document.createRange(), walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+  let pos = 0, started = false;
+  for (let n; (n = walk.nextNode());) {
+    const end = pos + n.data.length;
+    if (!started && from < end) { range.setStart(n, from - pos); started = true; }
+    if (started && to <= end) { range.setEnd(n, to - pos); return range; }
+    pos = end;
+  }
+  return null;
 }
 
 // A word in a sentence that opens a list of choices: options [[value, label]]; an invisible select lies over it.
@@ -266,7 +286,7 @@ function useGrips(menuFor, onPick) {
 // as rows: a drag from one row into another selects the rows between, and Shift+click extends the selection (or
 // from the cell being edited) to a row. Dragging a header's right edge sets its column's width (a double click
 // clears it), kept in this browser by file, table and column header.
-function Table({ b, widthsKey, colRe, focus, setFocus, open, change, done, comment, removed, voice, url, grip, zone, isSel, rowSel, rowsAt, pickRows }) {
+function Table({ b, widthsKey, colRe, focus, setFocus, open, change, done, comment, removed, voice, timeVoice, url, grip, zone, isSel, rowSel, rowsAt, pickRows }) {
   const [hover, setHover] = useState({ r: -1, c: -1, grip: false });
   const lines = b.src.split('\n');
   const rows = lines.map(tableCells);
@@ -345,8 +365,8 @@ function Table({ b, widthsKey, colRe, focus, setFocus, open, change, done, comme
   const moveCol = (from, to, after) => change(b.id, (src) => mapCols(src, (cells) => move(cells, from, to, after)), true);
   const [hookAt, setHookAt] = useState(0);
   const length = voice && spoken(rows, hookAt);
-  // The script's voice take: one button generates it, then plays and pauses it with the time; a changed script makes
-  // the button regenerate. A take already made for this wording is found on load.
+  // The script's voice take: one button generates it, then plays and pauses it with the time, filling as it plays and
+  // dragged across to go back or forward; a changed script makes the button regenerate. A take already made for this wording is found on load.
   const [take, setTake] = useState(null); // { key, src } a take, { key, busy }, { key, error }
   const [play, setPlay] = useState({ on: false, t: 0, dur: 0 });
   const audio = useRef(null), playNext = useRef(false); // a take just generated plays once it loads
@@ -364,6 +384,49 @@ function Table({ b, widthsKey, colRe, focus, setFocus, open, change, done, comme
     setTake({ key, busy: true });
     voice(length.lines, length.hooks.length > 0).then((src) => setTake({ key, src }), (e) => setTake({ key, error: String(e.message || e) }));
   };
+  const seeking = useRef(false); // a drag across the button seeks, so the click that ends it doesn't play or pause
+  const seek = (e) => {
+    const a = audio.current;
+    if (!a || stale || !play.dur || e.button !== 0) return;
+    const r = e.currentTarget.getBoundingClientRect(), x0 = e.clientX;
+    const to = (x) => { a.currentTime = Math.min(1, Math.max(0, (x - r.left) / r.width)) * play.dur; setPlay((p) => ({ ...p, t: a.currentTime })); };
+    const onMove = (ev) => { if (!seeking.current && Math.abs(ev.clientX - x0) < 3) return; seeking.current = true; to(ev.clientX); };
+    const onUp = () => { window.removeEventListener('pointermove', onMove); window.removeEventListener('pointerup', onUp); };
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+  };
+  // While it plays (or sits paused mid-way), the word being said lights up in the table: its times come from the take
+  // itself (timeVoice, once per take), the highlight from a CSS Highlight, so the cells stay as they are.
+  const [times, setTimes] = useState(null);
+  const takeName = take?.src && !stale ? take.src.match(/(?:voice|preview)-[0-9a-f]{10}/)?.[0] : null;
+  useEffect(() => {
+    setTimes(null);
+    if (!takeName || !timeVoice) return undefined;
+    let dead = false;
+    const words = saidWords(box.current, length.cells).map((w) => w.word);
+    if (words.length) timeVoice(takeName, words).then((r) => { if (!dead && r.words?.length === words.length) setTimes(r.words); }, () => {});
+    return () => { dead = true; };
+  }, [takeName]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    if (!times || typeof CSS === 'undefined' || !CSS.highlights) return undefined;
+    let raf = 0, at = -1, cell = null;
+    const show = () => {
+      const a = audio.current, t = a?.currentTime ?? 0;
+      let i = -1;
+      for (let lo = 0, hi = times.length - 1; lo <= hi;) { const m = (lo + hi) >> 1; if (times[m].start <= t) { i = m; lo = m + 1; } else hi = m - 1; }
+      if (!(t > 0)) i = -1;
+      if (i !== at) {
+        at = i;
+        const w = i >= 0 ? saidWords(box.current, length.cells)[i] : null, r = w && textRange(w.el, w.from, w.to);
+        if (r) CSS.highlights.set('said', new Highlight(r)); else CSS.highlights.delete('said');
+        if (w && w.el !== cell && a && !a.paused) w.el.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+        cell = w?.el || null;
+      }
+      if (a && !a.paused) raf = requestAnimationFrame(show);
+    };
+    show();
+    return () => { cancelAnimationFrame(raf); CSS.highlights.delete('said'); };
+  }, [times, play.on, play.t]); // eslint-disable-line react-hooks/exhaustive-deps
   const label = take?.busy ? 'Generating voice…' : stale || !take?.src ? (take?.src ? 'Regenerate voice' : 'Generate voice')
     : play.on || play.t ? `${clock(play.t)} / ${clock(play.dur)}` : 'Play voice';
   // Enter in a body cell: the text after the cursor moves into the same column of a new row below, which takes the
@@ -447,8 +510,10 @@ function Table({ b, widthsKey, colRe, focus, setFocus, open, change, done, comme
               </>}
             </span>
           </span>
-          <button type="button" className="btn btn--mini mde__voice" onClick={onVoice} disabled={take?.busy} aria-label={take?.src && !stale ? (play.on ? 'Pause voice' : 'Play voice') : label}>
-            {take?.src && !stale ? (play.on ? <IcPause /> : <IcPlay />) : <IcSound />}{label}
+          <button type="button" className="btn btn--mini mde__voice" onClick={(e) => { if (seeking.current) { seeking.current = false; return; } onVoice(e); }} onPointerDown={seek} disabled={take?.busy}
+            aria-label={take?.src && !stale ? (play.on ? 'Pause voice' : 'Play voice') : label} title={take?.src && !stale ? 'Click to play or pause, drag across to go back or forward' : undefined}
+            style={take?.src && !stale && play.dur ? { '--played': `${(play.t / play.dur) * 100}%` } : undefined}>
+            {take?.src && !stale ? (play.on ? <IcPause /> : <IcPlay />) : <IcSound />}<span>{label}</span>
           </button>
           {take?.src && (
             <audio
@@ -628,7 +693,7 @@ export default function MdEditor({ ws, brand, ad, file, view, script, comments =
       const [lo, hi] = rowsAt(id, from), n = hi - lo + 1, rows = n > 1 ? `${n} rows` : 'row';
       const lines = (fn) => editRows(id, fn);
       return [
-        ['Comment', ({ x, y }) => setAsk({ quote: rowsText(id, lo, hi).split('\n').map((l) => tableCells(l)[0].replace(/\*/g, '')).join('\n'), x, y, writing: true, text: '' })],
+        ['Comment', () => aimAt(rowsText(id, lo, hi).split('\n').map((l) => tableCells(l)[0].replace(/\*/g, '')).join('\n'))],
         ['Insert row above', () => lines((l) => l.splice(lo, 0, blankRow(l)))],
         ['Insert row below', () => lines((l) => l.splice(hi + 1, 0, blankRow(l)))],
         [`Duplicate ${rows}`, () => lines((l) => l.splice(hi + 1, 0, ...l.slice(lo, hi + 1)))],
@@ -782,30 +847,30 @@ export default function MdEditor({ ws, brand, ad, file, view, script, comments =
 
   // Comments: select text for the Comment button; the comment field closes on Esc, a save, or a click elsewhere.
   const rootRef = useRef(null);
-  const [ask, setAsk] = useState(null);
+  // What the next comment is on: { quote } (text selected, or rows picked), null for the page as a whole.
+  const [aim, setAim] = useState(null), composerRef = useRef(null);
   const [commentFocus, setCommentFocus] = useState(null);
   useCommentMarks(rootRef, comments, commentFocus, doc);
   useEffect(() => {
     const onUp = (e) => {
-      if (e.target.closest?.('.mde__ask, .mde__compose')) return;
+      if (e.target.closest?.('.ed__write')) return;
       const s = window.getSelection(), quote = s?.toString().trim();
-      if (!quote || !rootRef.current?.contains(s.anchorNode) || rowSelRef.current) { setAsk((a) => (a?.writing && a.text ? a : null)); return; }
+      if (!quote || !rootRef.current?.contains(s.anchorNode) || rowSelRef.current) return;
       const blockOf = (n) => (n?.nodeType === 1 ? n : n?.parentElement)?.closest('.mde__block');
       const a = blockOf(s.anchorNode), b = blockOf(s.focusNode);
-      if (a && b && a !== b && rootRef.current.contains(b)) { s.removeAllRanges(); setAsk(null); pickRange(Number(a.dataset.id), Number(b.dataset.id)); return; }
-      const r = s.getRangeAt(0).getBoundingClientRect();
-      setAsk({ quote: quote.slice(0, 1000), x: r.left, y: r.bottom + 6 });
+      if (a && b && a !== b && rootRef.current.contains(b)) { s.removeAllRanges(); pickRange(Number(a.dataset.id), Number(b.dataset.id)); return; }
+      setAim({ quote: quote.slice(0, 1000) });
     };
-    const onScroll = () => setAsk((a) => (a?.writing ? a : null));
     document.addEventListener('mouseup', onUp);
-    window.addEventListener('scroll', onScroll, true);
-    return () => { document.removeEventListener('mouseup', onUp); window.removeEventListener('scroll', onScroll, true); };
+    return () => document.removeEventListener('mouseup', onUp);
   }, []);
   const commentApi = (body) => api(body).catch((e) => setError(String(e.message || e)));
-  const saveComment = (quote, text) => {
+  const saveComment = (text) => {
     window.getSelection()?.removeAllRanges();
-    commentApi({ comment: { file: file.name, quote, text } });
+    commentApi({ comment: { file: file.name, quote: aim?.quote || '', text } });
+    setAim(null);
   };
+  const aimAt = (quote) => { setAim({ quote }); setNotesHidden(false); requestAnimationFrame(() => composerRef.current?.focus()); };
   const [line, setLine] = useState([]); // the comments on the row or block clicked last, lit in the list
   const [notesHidden, setNotesHidden] = useStored('ad-production-kit-studio:doc-comments-hidden', false);
   const pickComment = (n) => {
@@ -901,7 +966,7 @@ export default function MdEditor({ ws, brand, ad, file, view, script, comments =
             <div key={b.id} data-id={b.id} className="mde__block" {...zone('block', b.id, 'y', moveBlock)} data-sel={isSel('block', b.id) || chosen.includes(b.id) || undefined}>
               {kind !== 'table' && grip({ kind: 'block', from: b.id })}
               {kind === 'media' ? <Media items={mediaItems(b.src)} url={url} />
-                : kind === 'table' ? <Table b={b} widthsKey={`${ws}/${brand}/${ad || folder}/${file.name}`} colRe={colRe} focus={focus} setFocus={setFocus} open={open} change={change} done={done} comment={(text, quote) => commentApi({ comment: { file: file.name, quote, text } })} removed={removed} voice={script ? (lines, hook, check) => postJson(`${apiBase(ws, brand)}/voice`, { ad, lines, hook, check }).then((r) => r.p && fileUrl(ws, brand, r.p, r.v)) : null} url={url} grip={grip} zone={zone} isSel={isSel} rowSel={rowSel} rowsAt={rowsAt} pickRows={pickRows} />
+                : kind === 'table' ? <Table b={b} widthsKey={`${ws}/${brand}/${ad || folder}/${file.name}`} colRe={colRe} focus={focus} setFocus={setFocus} open={open} change={change} done={done} comment={(text, quote) => commentApi({ comment: { file: file.name, quote, text } })} removed={removed} voice={script ? (lines, hook, check) => postJson(`${apiBase(ws, brand)}/voice`, { ad, lines, hook, check }).then((r) => r.p && fileUrl(ws, brand, r.p, r.v)) : null} timeVoice={script ? (take, words) => postJson(`${apiBase(ws, brand)}/voice`, { ad, take, words }) : null} url={url} grip={grip} zone={zone} isSel={isSel} rowSel={rowSel} rowsAt={rowsAt} pickRows={pickRows} />
                 : focus?.id === b.id ? (
                   kind === 'comment' || kind === 'code' ? <Area value={b.src} same={(x, y) => x.trim() === y.trim()} onChange={(v) => change(b.id, () => v)} onDone={done} />
                     : pick && LABELED.test(b.src) ? <TitledEdit b={b} focus={focus} change={change} done={done} split={(before, after) => splitBlock(b.id, before, after)} join={(text) => joinTitled(b.id, text)} untitle={(text) => reTitle(b.id, text, { start: true })} />
@@ -916,18 +981,22 @@ export default function MdEditor({ ws, brand, ad, file, view, script, comments =
           );
         })}
       </div>
-      {comments.length > 0 && !notesHidden && (
+      {!notesHidden && (
         <div className="mde-doc__side">
-          <Comments comments={comments} focus={commentFocus} lit={line} onPick={pickComment} onAction={commentApi} hint="Select text to leave a comment."
-            lead={(n) => n.quote && <span className="ed-comment__quote">{n.quote}</span>} onHide={() => setNotesHidden(true)} />
+          <div className="mde-doc__notes">
+            <Comments comments={comments} focus={commentFocus} lit={line} onPick={pickComment} onAction={commentApi} hint="Select text to comment on it, or write below for the whole page."
+              lead={(n) => n.quote && <span className="ed-comment__quote">{n.quote}</span>} onHide={() => setNotesHidden(true)} />
+            {/* on the text selected (or rows picked), else the page */}
+            <Composer inputRef={composerRef} pill={aim ? `“${aim.quote.length > 28 ? `${aim.quote.slice(0, 28).trimEnd()}…` : aim.quote}”` : 'This page'} set={!!aim}
+              pillTitle={aim ? aim.quote : 'Select text to comment on it'} onClear={() => setAim(null)} onSend={saveComment} />
+          </div>
         </div>
       )}
-      {comments.length > 0 && notesHidden && (
+      {notesHidden && (
         <button type="button" className="btn btn--mini mde-doc__show" onClick={() => setNotesHidden(false)} title="Show comments">
           <IcPanelOpen />{openComments(comments).length} comments
         </button>
       )}
-      {ask && <CommentField ask={ask} setAsk={setAsk} onSave={saveComment} />}
     </div>
   );
 }
