@@ -1,7 +1,7 @@
 'use client';
 // The picked clip's (or caption line's) settings, one divided section each: its text, timing, place on the frame,
 // a text's look (templates to pick from, then font, color, and its stroke, background and shadow), media (how it fills its box, speed, the part
-// of its source it plays, a strip to drag: Trim, saving through onSource), volume, and the optional ones (fades, how it comes in and
+// of its source it plays, a strip to drag: Trim, saving through onSource), volume, and the optional ones (a picture's adjustments, fades, how it comes in and
 // out, its transition), closed until their + adds them; their − takes them away. A number's field drags
 // sideways (Shift: ten times the step), showing live and saving once on release; typed, it saves when
 // the typing pauses or the field is left. A value off its default lights its name up, and a double click on the
@@ -10,15 +10,21 @@
 // one is picked, shift how far the document's clock runs ahead of the timeline's; live only previews, and edit(null)
 // drops a preview. With several blocks picked (all: [{ c, b (the clip or its line) }]), it runs on each, and only the
 // settings they all have show, "Mixed" where their values differ.
-// With nothing picked, Settings shows the edit's own: its frame size, background, frame rate and loudness.
+// Settings shows the edit's own (the side panel's tab): its frame size, background, frame rate and loudness.
 import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { clipType, endOf, keyed } from '../../engine/doc.js';
 import * as ops from '../../engine/ops.js';
 import { getJson } from '../../lib/client/api.js';
-import { clock } from '../../lib/client/format.js';
 import { IcCopy, IcMute, IcSound, IcSplit, IcTrash, IcX } from '../icons.js';
+import { Tiles, findMedia } from './Library.js';
 import Trim from './Trim.js';
 
+// A picture's color adjustments (the engine's grade): [key, label, unit, neutral, shown ×, min, max] (min, max as shown).
+const ADJUST = [
+  ['exposure', 'Exposure', 'stops', 0, 1, -3, 3], ['contrast', 'Contrast', '%', 1, 100, 0, 200], ['saturation', 'Saturation', '%', 1, 100, 0, 200],
+  ['temperature', 'Warmth', '', 0, 100, -100, 100], ['tint', 'Tint', '', 0, 100, -100, 100], ['gamma', 'Gamma', '', 1, 100, 20, 300],
+  ['vignette', 'Vignette', '%', 0, 100, 0, 100], ['grain', 'Grain', '%', 0, 100, 0, 100],
+];
 const TRANSITIONS = ['cut', 'fade', 'dip', 'slide', 'push', 'wipe', 'zoom', 'blur', 'flip'];
 const ANIMS = ['', 'fade', 'pop', 'bounce', 'zoom', 'blur', 'slide-up', 'slide-down', 'slide-left', 'slide-right'];
 const FITS = [['contain', 'Fit'], ['cover', 'Fill'], ['fill', 'Stretch']];
@@ -300,27 +306,20 @@ function Looks({ kind, own, saved, onSave, onApply }) {
 }
 
 // Replace: the brand's media library, searchable by what they show or say: videos and images for a picture, sounds for a
-// sound (the first 60 found); a click puts one in the clip's place.
+// sound; a click puts one in the clip's place.
 function Swap({ kind, swap }) {
   const [open, setOpen] = useState(false), [recs, setRecs] = useState(null), [q, setQ] = useState('');
   useEffect(() => { if (open && !recs) swap.list().then(setRecs, () => setRecs([])); }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
-  const words = q.toLowerCase().split(/\s+/).filter(Boolean);
-  const text = (r) => [r.file?.original, r.file?.name, r.text_in_media, r.analysis, ...(r.products || [])].join(' ').toLowerCase();
-  const kinds = kind === 'audio' ? ['audio'] : ['video', 'image'];
-  const hits = (recs || []).filter((r) => kinds.includes(r.file?.type) && words.every((w) => text(r).includes(w))).slice(0, 60);
+  const [hits, total] = findMedia(recs, q, kind === 'audio' ? ['audio'] : ['video', 'image']);
   return (
     <div className="insp__swap insp__wide">
       <button type="button" className="btn btn--mini" aria-expanded={open} onClick={() => setOpen(!open)}>{open ? 'Close the library' : 'Replace from the library'}</button>
       {open && (
         <>
           <input className="field" autoFocus placeholder={kind === 'audio' ? 'Search sounds' : 'Search videos and images'} value={q} onChange={(e) => setQ(e.target.value)} />
-          <div className="insp__swap-grid" data-kind={kind}>
-            {recs == null ? <span className="insp__swap-note">Loading</span> : !hits.length ? <span className="insp__swap-note">Nothing found</span> : hits.map((r) => (
-              <button key={r.id} type="button" className="insp__swap-item" title={r.file.original || r.file.name} onClick={() => { swap.pick(r); setOpen(false); setQ(''); }}>
-                {kind === 'audio' ? <span className="insp__swap-name">{r.file.original || r.file.name}</span> : <img loading="lazy" src={swap.thumb(r)} alt="" />}
-                {r.file.duration > 0 && <span className="insp__swap-dur">{clock(r.file.duration)}</span>}
-              </button>
-            ))}
+          <div className="insp__swap-list">
+            {recs == null ? <p className="lib__note">Loading</p> : !hits.length ? <p className="lib__note">Nothing found</p>
+              : <Tiles hits={hits} total={total} from={swap} onPick={(r) => { swap.pick(r); setOpen(false); setQ(''); }} />}
           </div>
         </>
       )}
@@ -482,6 +481,12 @@ export default function Inspector({ clip: c, line, name, all, looks, onLooks, W,
           {media && count === 1 && <Trim key={c.id} clip={c} src={src} saved={saved} onApply={onSource} />}
         </Sec>
       )}
+      {every((x) => x.type === 'video' || x.type === 'image') && (
+        <Sec title="Adjust" set={some((x) => x.blur || ADJUST.some(([k]) => x.grade?.[k] != null))} onClear={() => edit((d, ref) => { ops.set(d, ref, 'blur', null); for (const [k] of ADJUST) ops.set(d, ref, `grade.${k}`, null); })}>
+          {ADJUST.map(([k, label, unit, dflt, mul, min, max]) => <Num key={k} k={label} unit={unit} {...mix((x) => x.grade?.[k])} dflt={dflt} mul={mul} step={k === 'exposure' ? 0.05 : 1} min={min} max={max} onSet={set(`grade.${k}`)} />)}
+          <Num k="Blur" unit="px" {...mix((x) => x.blur)} dflt={0} min={0} max={100} onSet={set('blur')} />
+        </Sec>
+      )}
       {media && (
         <Sec title="Volume">
           {every((x) => x.type === 'video') && <button type="button" className="btn btn--mini btn--icon" aria-pressed={!!c.mute} aria-label={c.mute ? 'Unmute' : 'Mute'} title={c.mute ? 'Unmute' : 'Mute'} onClick={() => set('mute')(c.mute ? null : true)}>{c.mute ? <IcMute /> : <IcSound />}</button>}
@@ -512,15 +517,11 @@ export default function Inspector({ clip: c, line, name, all, looks, onLooks, W,
 
 const SIZES = [['9:16', 1080, 1920], ['4:5', 1080, 1350], ['1:1', 1080, 1080], ['16:9', 1920, 1080]];
 
-// With nothing picked: the edit's own settings. set(patch): its new values (size reframes every clip).
-export function Settings({ doc, set, onClose }) {
+// The edit's own settings, in the editor's side panel. set(patch): its new values (size reframes every clip).
+export function Settings({ doc, set }) {
   const num = (key) => (v, live) => !live && set({ [key]: v });
   return (
     <div className="insp">
-      <div className="insp__head">
-        <span className="insp__name">Video</span>
-        <button type="button" className="btn btn--mini btn--icon" aria-label="Close" title="Close (Esc)" onClick={onClose}><IcX /></button>
-      </div>
       <Sec title="Frame">
         <div className="chips insp__wide">
           {SIZES.map(([name, w, h]) => <button key={name} type="button" className="chip" aria-pressed={doc.W === w && doc.H === h} onClick={() => set({ size: [w, h] })}>{name}</button>)}

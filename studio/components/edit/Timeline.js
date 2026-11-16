@@ -211,11 +211,12 @@ const GroupRow = memo(function GroupRow({ name, members, open, dur, off, sel, ov
 // onDrag(clip, li) → limit(mode, d, leaving its track, stretch): how far a drag may go, with limit.rate(mode, d) the speed a
 // stretch gives; onRetime(clip, li, mode, d, to, stretch) when it is let go
 // (to: the track a clip was dragged onto, by name; '' the ruler's row, for a new top track).
-// onMoveStretch(clip, t): a talking clip's stretch of the edit moved to the cut at t.
+// onMoveStretch(clip, t): a talking clip's stretch of the edit moved to the cut at t. onCopy(clip, by, track): Option-drag's
+// copy, moved by `by` s (onto that track when another one).
 // onOrder(name, before): a track dragged by its name to just above the track `before` (null: the bottom).
 // gap: the picked empty stretch, { track (name), range }; onGap(track, t) reports a click on an empty spot (null track:
 // none); onCloseGap closes the picked one.
-export default function Timeline({ doc, t, playing, comments, nums, lib, lit, range, picking, onRange, onSeek, onPick, onHover, off, onToggle, onMute, sel, onSelect, onSelectMany, gap, onGap, onCloseGap, onGroup, onUngroup, onRenameGroup, onOrderGroup, onMoveStretch, onInspect, onDrag, onRetime, onOrder, onRemove, onRename, onSkim, url, children }) {
+export default function Timeline({ doc, t, playing, comments, nums, lib, lit, range, picking, onRange, onSeek, onPick, onHover, off, onToggle, onMute, sel, onSelect, onSelectMany, gap, onGap, onCloseGap, onGroup, onUngroup, onRenameGroup, onOrderGroup, onMoveStretch, onCopy, onInspect, onDrag, onRetime, onOrder, onRemove, onRename, onSkim, url, children }) {
   const dur = doc.duration || 1;
   const edges = useMemo(() => edgesOf(doc), [doc]);
   const pick = useRef(null); // the dragged stretch's fixed end
@@ -315,10 +316,11 @@ export default function Timeline({ doc, t, playing, comments, nums, lib, lit, ra
       for (let x; (x = own.find((y) => Math.abs(y.at - run.at(-1).end) < 1e-3));) run.push(x);
     }
     const cuts = run.length > 1 ? [...run.map((x) => x.at), run.at(-1).end].filter((x) => Math.abs(x - c.at) > 1e-3 && Math.abs(x - c.end) > 1e-3) : [];
-    let d = 0, moved = false, to, insert;
+    let d = 0, moved = false, to, insert, copy = false;
     const onMove = (ev) => {
       if (!moved && Math.hypot(ev.clientX - x0, ev.clientY - y0) < 3) return;
       moved = true;
+      copy = ev.altKey && mode === 'move' && li == null; // Option: a copy goes there, the clip stays
       d = ((ev.clientX - x0) / lane.width) * dur;
       let best = tol;
       for (const edge of mode === 'move' ? [b.at, b.end] : [mode === 'start' ? b.at : b.end]) for (const s of stops) { // a roll moves the end
@@ -327,6 +329,11 @@ export default function Timeline({ doc, t, playing, comments, nums, lib, lit, ra
       // a clip dragged over another track's row, or the ruler's, lands there
       const row = mode === 'move' && li == null && document.elementFromPoint(ev.clientX, ev.clientY)?.closest('.tl-track');
       to = row && row !== home ? row.dataset.track ?? '' : undefined;
+      if (copy) {
+        d = limit(mode, d, true);
+        insert = undefined;
+        return setDrag({ copy: true, d, to: to ?? home.dataset.track, ghost: { at: b.at + d, end: b.end + d, text: labelOf(c) } });
+      }
       if (cuts.length && to == null) {
         const p = ((ev.clientX - lane.left) / lane.width) * dur;
         d = ((ev.clientX - x0) / lane.width) * dur;
@@ -341,6 +348,7 @@ export default function Timeline({ doc, t, playing, comments, nums, lib, lit, ra
       window.removeEventListener('pointermove', onMove); window.removeEventListener('pointerup', onUp);
       setDrag(null);
       if (!moved) onInspect(clicked);
+      else if (copy) onCopy(c, d, to);
       else if (insert != null) onMoveStretch(c, insert);
       else if (Math.abs(d) > 1e-3 || to != null) onRetime(c, li, mode, d, to, stretch);
     };

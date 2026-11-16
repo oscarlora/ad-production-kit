@@ -174,6 +174,53 @@ export function duplicate(doc, ref) {
   return [ref[0], ref[1] + 1];
 }
 
+// A copy of a clip (and its link, unless it goes to another track) moved by `by` s, onto the track named `name` when
+// given ('' a new top track), in the free stretch nearest there: Option-drag on the timeline. → the copy's ref.
+export function copyTo(doc, ref, by, name) {
+  const g = name == null ? group(doc, ref) : [clipOf(doc, ref)], copies = [];
+  for (const x of g) {
+    const { transition, ...copy } = structuredClone(x), tr = doc.tracks.find((y) => y.clips?.includes(x));
+    tr.clips.push(copy);
+    copies.push(copy);
+  }
+  shift(copies, by);
+  const at = refOf(doc, copies[0]);
+  if (name != null) return toTrack(doc, at, name);
+  shift(copies, clear(doc, copies, 0));
+  return at;
+}
+const refOf = (doc, c) => { const ti = doc.tracks.findIndex((tr) => tr.clips?.includes(c)); return [ti, doc.tracks[ti].clips.indexOf(c)]; };
+// A new track just above track ti (in its group), named after it. → its index.
+function trackAbove(doc, ti) {
+  const tr = doc.tracks[ti], base = (tr.name || 'Track').replace(/ \d+$/, ''), taken = new Set(doc.tracks.map((x) => x.name));
+  let n = 2;
+  while (taken.has(`${base} ${n}`)) n++;
+  doc.tracks.splice(ti, 0, { name: `${base} ${n}`, ...(tr.group && { group: tr.group }), clips: [] });
+  return ti;
+}
+// A copy of a clip at the same moment, on a new track just above its own: Option-drag on the frame. → the copy's ref.
+export function copyAbove(doc, ref) {
+  const { transition, ...copy } = structuredClone(clipOf(doc, ref)), ti = trackAbove(doc, ref[0]);
+  doc.tracks[ti].clips.push(copy);
+  return [ti, 0];
+}
+// Clips copied (⌘C: [{ clip, track (its track's name) }], times on one clock) pasted at t, keeping their spacing: each
+// on its own track (or a new one by that name), or, where that is taken then, a new track just above it. → their refs.
+export function paste(doc, items, t) {
+  const t0 = Math.min(...items.map((x) => x.clip.at ?? 0)), copies = [];
+  for (const { clip, track } of items) {
+    const { transition, ...c } = structuredClone(clip);
+    shift([c], t - t0);
+    let ti = doc.tracks.findIndex((x, i) => named(x, i) === track);
+    if (ti < 0) { doc.tracks.unshift({ name: track, clips: [] }); ti = 0; }
+    doc.tracks[ti].clips.push(c);
+    if (Math.abs(clear(doc, [c], 0)) > 1e-3) { doc.tracks[ti].clips.pop(); doc.tracks[trackAbove(doc, ti)].clips.push(c); }
+    copies.push(c);
+  }
+  return copies.map((c) => refOf(doc, c));
+}
+export const shiftClips = shift;
+
 // Move a clip to the track named `name` (made when the document lacks it; '' makes a new top track, named after the
 // clip's type), into the free stretch nearest its time there. → its new ref.
 export function toTrack(doc, ref, name) {
@@ -331,6 +378,28 @@ export function addText(doc, t, until, kind = 'text') {
   const [c] = clips.splice(-1, 1);
   doc.tracks.splice(ti, 0, { name: `${base} ${n}`, ...(doc.tracks[ti].group && { group: doc.tracks[ti].group }), clips: [c] });
   return [ti, 0];
+}
+
+// A library file added at t: on the first track of its kind (pictures: videos and images; sounds) free there for its
+// length (an image's 3s; ending by `until`, the edit's end, when it starts before it), else on a new track above the
+// other pictures or under everything. → its ref.
+export function addMedia(doc, t, src, len, kind, until = Infinity) {
+  const dur = kind === 'image' || !len ? 3 : len, end = t < until - MIN ? Math.min(t + dur, until) : t + dur;
+  const c = { type: kind, src, at: r3(t), end: r3(end), ...(kind !== 'image' && { in: 0 }) };
+  const pic = (x) => ['video', 'image'].includes(clipType(x)), mine = kind === 'audio' ? (x) => clipType(x) === 'audio' : pic;
+  const free = (tr) => (tr.clips || []).every((x) => x.lines || endOf(x) <= c.at + 1e-3 || (x.at ?? 0) >= c.end - 1e-3);
+  const tracks = doc.tracks ||= [];
+  let ti = tracks.findIndex((tr) => tr.clips?.some(mine) && free(tr));
+  if (ti < 0) {
+    const base = kind === 'audio' ? 'Sound' : kind === 'image' ? 'Image' : 'Video', taken = new Set(tracks.map((x) => x.name));
+    let n = 1;
+    while (taken.has(n > 1 ? `${base} ${n}` : base)) n++;
+    const top = tracks.findIndex((tr) => tr.clips?.some(pic));
+    ti = kind === 'audio' || top < 0 ? tracks.length : top;
+    tracks.splice(ti, 0, { name: n > 1 ? `${base} ${n}` : base, ...(kind !== 'audio' && tracks[ti]?.group && { group: tracks[ti].group }), clips: [] });
+  }
+  (tracks[ti].clips ||= []).push(c);
+  return [ti, tracks[ti].clips.length - 1];
 }
 
 // Mute or unmute a track by name; unmuting also unmutes its clips, all but freeze frames (rate under 0.1). → whether

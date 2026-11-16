@@ -39,7 +39,14 @@ export function TextDisclosure({ ws, brand, label, file }) {
 // scrolls. Enter sends (empty only with optional), Esc calls onClear and leaves the field. inputRef reaches the text.
 export function Composer({ pill, pillTitle, set, onClear, pills = [], onSend, inputRef, optional, autoFocus, placeholder = 'Write a comment' }) {
   const [text, setText] = useState(''), own = useRef(null), field = inputRef || own;
-  useLayoutEffect(() => { const el = field.current; if (el) { el.style.height = 'auto'; el.style.height = `${el.scrollHeight}px`; } }); // as tall as its text, at its width now
+  const fit = () => { const el = field.current; if (el) { el.style.height = 'auto'; el.style.height = `${el.scrollHeight}px`; } }; // as tall as its text
+  useLayoutEffect(fit);
+  useEffect(() => { // and again when its width changes (it may first measure before it has one)
+    let w = 0;
+    const ro = new ResizeObserver(([e]) => { if (e.contentRect.width !== w) { w = e.contentRect.width; fit(); } });
+    if (field.current) ro.observe(field.current);
+    return () => ro.disconnect();
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const send = () => { const t = text.trim(); if (t || optional) { onSend(t); setText(''); } };
   return (
     <div className="ed__write" onClick={(e) => { if (!e.target.closest('button')) field.current?.focus(); }}>

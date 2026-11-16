@@ -2,16 +2,17 @@
 // An ad's edit: the live preview (Studio's engine, the same one the export runs), its timeline, and review comments
 // pinned to a moment and a spot on the frame. The agent edits the document and the preview follows the file; the
 // user edits it here too (engine/ops.js): each change shows at once, is saved to the file, and can be undone.
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { apiBase, editApi, fileUrl, mediaPath, mediaUrl, openFile } from '../../lib/client/api.js';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { apiBase, editApi, fileUrl, openFile } from '../../lib/client/api.js';
 import { clock } from '../../lib/client/format.js';
 import { isTyping, useStored, useUndo } from '../../lib/client/hooks.js';
 import { ORIGIN, compose, cutDoc, isBed, joint, moveStretch, r3, reframe, unstack } from '../../engine/doc.js';
 import * as ops from '../../engine/ops.js';
-import { IcAlert, IcCursor, IcDl, IcGear, IcOpen, IcPause, IcPlay, IcQuote, IcShape, IcType } from '../icons.js';
+import { IcCursor, IcDl, IcFilm, IcFolder, IcGear, IcPanelClose, IcPanelOpen, IcPause, IcPlay, IcQuote, IcShape, IcSound, IcType } from '../icons.js';
 import { Comments, Composer, commentNumbers } from '../workflow/parts.js';
 import { SafeZones, useZones, ZoneButton } from '../Player.js';
 import Inspector, { BrandColors, Pop, Settings } from './Inspector.js';
+import { InUse, Library, mediaSource } from './Library.js';
 import Timeline, { labelOf } from './Timeline.js';
 
 const VIDEO = /\.(mp4|mov|m4v|webm)$/i;
@@ -26,6 +27,22 @@ function brandPath(ad, src) {
   }
   return out.join('/');
 }
+
+// A file in a media library (the brand's or the shared one), by its brand-relative path: [its library's folder, its id].
+const catalogOf = (path) => /^((?:\.\.\/\.\.\/Shared\/Library\/)?inputs\/media\/)(\d+)_[^/]+$/.exec(path)?.slice(1);
+
+// The side panel's tabs: [key, name, title, icon].
+const TABS = [
+  ['comments', 'Comments', 'Comments', IcQuote],
+  ['use', 'In use', 'The media on the timeline', IcFilm],
+  ['library', 'Library', 'The brand\'s media library', IcFolder],
+  ['shared', 'Shared', 'The shared library: music and sound effects', IcSound],
+  ['export', 'Export', 'Export', IcDl],
+  ['settings', 'Settings', 'Video settings: size, background, frame rate, loudness', IcGear],
+];
+
+// Clips copied (⌘C), kept while Studio is open, to paste in any of the brand's edits: [{ clip, track }].
+let clipboard = null;
 
 const parse = (text) => { const doc = JSON.parse(text); unstack(doc); return doc; };
 
@@ -48,8 +65,10 @@ export default function Editor({ ws, brand, ad, edit }) {
   const [sketch, setSketch] = useState(null); // Shape mode: the area marked for a new shape, { from, box } (fractions of the frame)
   const [focus, setFocus] = useState(null); // comment id
   const [lit, setLit] = useState(null); // the comment id under the pointer, in the list or on the timeline
-  const [panel, setPanel] = useStored('ad-production-kit-studio:comments-panel', true); // the comments panel shown
+  const [panel, setPanel] = useStored('ad-production-kit-studio:comments-panel', true); // the side panel shown
+  const [tab, setTab] = useStored('ad-production-kit-studio:panel-tab', 'comments'); // its tab (TABS)
   const [panelW, setPanelW] = useStored('ad-production-kit-studio:comments-w', null); // its width, dragged on its left edge (null: 320px)
+  const openComments = () => { setPanel(true); setTab('comments'); };
   // Its left edge drags its width, from 240px; dragged on past that, it holds at 240 and then snaps shut (keeping
   // the width it had), and dragged back it snaps open at 240. Closed, the preview's right edge drags it back out.
   const resizePanel = (e) => {
@@ -71,8 +90,7 @@ export default function Editor({ ws, brand, ad, edit }) {
   const addRef = useRef(null);
   const [off, setOff] = useState(() => new Set()); // track names hidden in the preview (never written to the doc)
   const [sel, setSel] = useState(null); // the picked clip or caption line: { id, li (the line's index in its file) }
-  // The settings floating by what was clicked: a clip's, where it was clicked ({ kind: 'clip', rect, x, y, side }), or
-  // the edit's own, by the gear ({ kind: 'video', … }). Pop places it.
+  // The picked clip's settings, floating where it was clicked ({ kind: 'clip', rect, x, y, side }). Pop places it.
   const [pop, setPop] = useState(null);
   const closePop = useCallback(() => setPop(null), []);
   const [also, setAlso] = useState([]); // more picked with it (Shift or ⌘ click), for one change to them all
@@ -146,13 +164,13 @@ export default function Editor({ ws, brand, ad, edit }) {
     if (!libKey) return;
     for (const src of libKey.split('\n')) {
       asked.current.add(src);
-      const id = /^inputs\/media\/(\d+)_[^/]+$/.exec(brandPath(ad, src))?.[1];
-      (id ? fetch(mediaUrl(ws, brand, `_catalog/json/${id}.json`)).then((r) => (r.ok ? r.json() : null)).catch(() => null) : Promise.resolve(null)).then((rec) => {
+      const [dir, id] = catalogOf(brandPath(ad, src)) || [];
+      (id ? fetch(fileUrl(ws, brand, `${dir}_catalog/json/${id}.json`)).then((r) => (r.ok ? r.json() : null)).catch(() => null) : Promise.resolve(null)).then((rec) => {
         const dur = rec?.file?.duration;
         const saved = rec && {
           dur,
-          sprites: rec.sprites && { ...rec.sprites, url: mediaUrl(ws, brand, rec.sprites.sheet), dur },
-          peaks: rec.file?.type === 'audio' ? mediaUrl(ws, brand, `_catalog/peaks/${id}.json`) : null,
+          sprites: rec.sprites && { ...rec.sprites, url: fileUrl(ws, brand, dir + rec.sprites.sheet), dur },
+          peaks: rec.file?.type === 'audio' ? fileUrl(ws, brand, `${dir}_catalog/peaks/${id}.json`) : null,
         };
         setLib((m) => ({ ...m, [src]: saved }));
       });
@@ -413,14 +431,40 @@ export default function Editor({ ws, brand, ad, edit }) {
     commit(key, moveStretch(copyOf(key), a, b, to));
     setSel(null);
   };
-  // Another file from the brand's media library in the picked clip's place (the Inspector's Replace): the library is
-  // read once, when first opened.
-  const library = useRef(null);
-  const swap = useMemo(() => ({
-    list: () => (library.current ||= fetch(`${apiBase(ws, brand)}/media`).then((r) => r.json()).then((j) => j.records || [])),
-    thumb: (rec) => mediaUrl(ws, brand, `_catalog/thumbs/${rec.id}.jpg`),
-  }), [ws, brand]);
-  const swapMedia = (rec) => change(picked, null, (d, ref) => { ops.swap(d, ref, `../../${mediaPath(rec.file.name)}`, rec.file.duration, rec.file.type); });
+  // The media libraries: the brand's and the shared one (music, sound effects). A file from one goes in the picked
+  // clip's place (the inspector's Replace, the panel's), or at the playhead.
+  const sources = useMemo(() => ({ library: mediaSource(ws, brand), shared: mediaSource(ws, brand, true) }), [ws, brand]);
+  const swapMedia = (rec, from = sources.library) => change(picked, null, (d, ref) => { ops.swap(d, ref, from.src(rec), rec.file.duration, rec.file.type); });
+  const swaps = picks.length === 1 && !line && { video: ['video', 'image'], image: ['video', 'image'], audio: ['audio'] }[picked.type];
+  const addMedia = (rec, from) => {
+    const wh = where(live.current.t), d = copyOf(wh.key), [ti, ci] = ops.addMedia(d, live.current.t + wh.shift, from.src(rec), rec.file.duration, rec.file.type, doc.duration + wh.shift);
+    commit(wh.key, d);
+    setSel({ id: `${wh.key === 'own' ? 'o' : 'b'}.${ti}.${ci}`, li: null });
+    setMode('edit');
+  };
+  // In use: a file's picture (the library's, an image itself, a video's first frame), and a click on one of its clips.
+  const thumbOf = (src, type) => {
+    const [dir, id] = catalogOf(brandPath(ad, src)) || [];
+    return id && type !== 'audio' ? { img: fileUrl(ws, brand, `${dir}_catalog/thumbs/${id}.jpg`) } : type === 'image' ? { img: url(src) } : type === 'video' ? { video: url(src) } : null;
+  };
+  const useClip = (c) => { seek(c.at); select(c); };
+  // The versions sit in a row in the preview's top left, stacking into a column when the row would reach the frame.
+  const versionsRef = useRef(null), rowW = useRef(0), [stack, setStack] = useState(false);
+  useLayoutEffect(() => { setStack(false); rowW.current = 0; }, [edit.plans.length]); // laid out as a row again, to measure it
+  useLayoutEffect(() => {
+    const el = versionsRef.current, st = stageRef.current;
+    if (!el || !st) return undefined;
+    const check = () => {
+      if (!stack) rowW.current = el.offsetWidth;
+      const room = st.getBoundingClientRect().left - el.parentElement.getBoundingClientRect().left - 24;
+      if ((rowW.current > room) !== stack) setStack(!stack);
+    };
+    check();
+    const ro = new ResizeObserver(check);
+    ro.observe(el.parentElement);
+    ro.observe(st);
+    return () => ro.disconnect();
+  }, [stack, edit.plans.length]); // eslint-disable-line react-hooks/exhaustive-deps
   // Change a clip's document: fn(doc, ref, shift) may return the ref to pick next (null: nothing).
   const change = (c, li, fn, from = cur) => {
     const tg = target(c, li), d = copyOf(tg.key, from), next = fn(d, tg.ref, tg.shift);
@@ -458,22 +502,45 @@ export default function Editor({ ws, brand, ad, edit }) {
       const w = where(time), d = copyOf(w.key);
       if (ops.split(d, time + w.shift)) commit(w.key, d);
     },
-    duplicate: () => !line && changeOne((d, ref) => ops.duplicate(d, ref)),
+    duplicate: () => !line && changePicked((d, ref) => ops.duplicate(d, ref)),
+    // ⌘C: the picked clips, their times on the timeline's clock. ⌘V: pasted at the playhead, picked.
+    copy: () => {
+      const docs = {};
+      clipboard = picks.filter((p) => p.li == null).map((p) => {
+        const tg = target(p.c), d = (docs[tg.key] ||= copyOf(tg.key)), clip = structuredClone(d.tracks[tg.ref[0]].clips[tg.ref[1]]);
+        ops.shiftClips([clip], -tg.shift);
+        return { clip, track: d.tracks[tg.ref[0]].name || `Track ${tg.ref[0] + 1}` };
+      });
+    },
+    paste: () => {
+      if (!clipboard?.length) return;
+      const wh = where(live.current.t), d = copyOf(wh.key), ids = ops.paste(d, clipboard, live.current.t + wh.shift).map(([ti, ci]) => ({ id: `${wh.key === 'own' ? 'o' : 'b'}.${ti}.${ci}`, li: null }));
+      commit(wh.key, d);
+      setMode('edit');
+      setPop(null);
+      setSel(ids[0]);
+      setAlso(ids.slice(1));
+    },
     remove: (ripple) => changePicked((d, ref) => { (ripple ? ops.rippleRemove : ops.remove)(d, ref); return null; }),
     retime: (mode, by) => changeOne((d, ref) => { ops.retime(d, ref, mode, by, lenOf(picked)); }),
   };
 
   // Space plays, arrows step a frame (with Shift, a second); N writes a comment, ↑ / ↓ move between comments, A approves
   // the picked one and W watches its change. Editing: S splits at the playhead, T and R mark where a text or a shape goes, ⌫ deletes the picked clip
-  // (Shift: and its time), ⌘D duplicates it, [ and ] bring its start or end to the playhead, , and . nudge it a frame
+  // (Shift: and its time), ⌘D duplicates the picked, ⌘C / ⌘X / ⌘V copy, cut and paste them (at the playhead), ⌘A picks every clip, [ and ] bring its start or end to the playhead, , and . nudge it a frame
   // (Shift: ten), Esc lets go of it. V and C switch
   // to editing and commenting.
   useEffect(() => {
     const onKey = (e) => {
       if (isTyping(e) || !doc || !cur || e.altKey) return;
       const k = e.key.toLowerCase(), n = pending.find((x) => x.id === focus);
-      if ((e.metaKey || e.ctrlKey) && k === 'd' && picked) { e.preventDefault(); tools.duplicate(); }
-      if (e.metaKey || e.ctrlKey) return;
+      if (e.metaKey || e.ctrlKey) {
+        if (k === 'd' && picked) { e.preventDefault(); tools.duplicate(); }
+        if ((k === 'c' || k === 'x') && picked && !line && !window.getSelection()?.toString()) { e.preventDefault(); tools.copy(); if (k === 'x') tools.remove(); }
+        if (k === 'v' && clipboard) { e.preventDefault(); tools.paste(); }
+        if (k === 'a') { e.preventDefault(); selectMany(clips.map((c) => ({ c, li: null }))); }
+        return;
+      }
       if (k === 's') tools.split();
       if (k === 't') { e.preventDefault(); setMode('text'); }
       if (k === 'r') { e.preventDefault(); setMode('shape'); }
@@ -534,13 +601,14 @@ export default function Editor({ ws, brand, ad, edit }) {
     if (c.type === 'custom' || typeof (c.x ?? 0) !== 'number' || typeof (c.y ?? 0) !== 'number') return; // placed by its layer, or keyframed
     const tg = target(c), d = copyOf(tg.key), others = clips.filter((k) => k !== c && k.type !== 'audio' && now >= k.at && now < k.end);
     const stops = (k, mid) => [mid, ...others.map((o) => o[k]).filter((v) => typeof v === 'number')];
-    moving.current = { from: cur, key: tg.key, d, raw: d.tracks[tg.ref[0]].clips[tg.ref[1]], p0: [x, y], x0: c.x ?? W / 2, y0: c.y ?? H / 2, xs: stops('x', W / 2), ys: stops('y', H / 2) };
+    moving.current = { from: cur, key: tg.key, ref: tg.ref, d, raw: d.tracks[tg.ref[0]].clips[tg.ref[1]], p0: [x, y], x0: c.x ?? W / 2, y0: c.y ?? H / 2, xs: stops('x', W / 2), ys: stops('y', H / 2) };
   };
   const onPointerMove = (e) => {
     if (!e.currentTarget.hasPointerCapture(e.pointerId)) return;
     const [x1, y1] = at(e), m = moving.current;
     if (m) {
       if (!m.moved && Math.hypot(x1 - m.p0[0], y1 - m.p0[1]) < 0.01) return;
+      if (!m.moved && e.altKey) { m.copy = ops.copyAbove(m.d, m.ref); m.raw = ops.get(m.d, m.copy); } // Option: a copy moves, the clip stays
       m.moved = true;
       const snap = (v, to) => to.find((s) => Math.abs(v - s) < W * 0.015);
       const sx = snap(m.x0 + (x1 - m.p0[0]) * W, m.xs), sy = snap(m.y0 + (y1 - m.p0[1]) * H, m.ys);
@@ -558,9 +626,9 @@ export default function Editor({ ws, brand, ad, edit }) {
     const m = moving.current, p = pressed.current;
     moving.current = pressed.current = null;
     setGuides(null);
-    if (m?.moved) commit(m.key, m.d, m.from);
+    if (m?.moved) { commit(m.key, m.d, m.from); if (m.copy) setSel({ id: `${m.key === 'own' ? 'o' : 'b'}.${m.copy[0]}.${m.copy[1]}`, li: null }); }
     else if (p && mode === 'edit') setPop({ kind: 'clip', rect: stageRef.current.getBoundingClientRect(), ...p, side: 'right' }); // a click: its settings, beside the frame
-    if (mode === 'comment') { setPanel(true); requestAnimationFrame(() => addRef.current?.focus()); } // the click itself takes focus off the field
+    if (mode === 'comment') { openComments(); requestAnimationFrame(() => addRef.current?.focus()); } // the click itself takes focus off the field
     if ((mode === 'text' || mode === 'shape') && sketch) { // the area to where it was let go (a quick drag can end before its last move shows)
       const [x1, y1] = at(e), [x0, y0] = sketch.from;
       place(mode, [Math.min(x0, x1), Math.min(y0, y1), Math.abs(x1 - x0), Math.abs(y1 - y0)]);
@@ -601,12 +669,12 @@ export default function Editor({ ws, brand, ad, edit }) {
   const pick = (n) => {
     setFocus(n.id);
     seek(n.t);
-    setPanel(true);
+    openComments();
   };
   // To commenting, the cursor in the panel's field (for the marked spot, the picked stretch, or the playhead).
   const toComment = () => {
     setMode('comment');
-    setPanel(true);
+    openComments();
     requestAnimationFrame(() => addRef.current?.focus());
   };
   // Plays what changed for a comment: its changed stretch (or its moment), with a second either side.
@@ -699,14 +767,8 @@ export default function Editor({ ws, brand, ad, edit }) {
   const saveLooks = (kind, next) => { setLooks((x) => ({ ...x, [kind]: next })); editApi(ws, brand)({ looks: next, kind }).catch((er) => setError(er.message)); };
   // A frame tool: a mode (on: whether it is the current one) or an action; n: a count beside its icon.
   const chip = (Icon, label, keys, run, on, n) => <button type="button" className="chip" aria-label={label} title={`${label} (${keys})`} aria-pressed={on} disabled={!cur} onClick={run}><Icon />{n && <span className="ed__count">{n}</span>}</button>;
-  // Export, right of the tools under the frame: its progress while it runs, then the video to open; a failure says why.
+  // Export (its tab): the version shown as an MP4, its progress while it runs, then the video to open; a failure says why.
   const exporting = exp?.state === 'running';
-  const exportChips = (
-    <>
-      {chip(exp?.state === 'failed' ? IcAlert : IcDl, exp?.state === 'failed' ? `Export failed: ${exp.error}. Export again` : exporting ? 'Exporting' : `Export ${plan.label}`, exporting ? 'running' : 'an MP4', () => !exporting && api({ export: plan.file }).catch((er) => setError(er.message)), undefined, exporting ? `${Math.round((exp.progress || 0) * 100)}%` : null)}
-      {exp?.state === 'done' && exp.out && chip(IcOpen, 'Open the exported video', exp.out, () => openFile(ws, brand, brandPath(ad, exp.out)).catch((er) => setError(er.message)))}
-    </>
-  );
 
   return (
     <div className="ed" ref={rootRef} style={{ '--ar': W / H }}>
@@ -731,37 +793,71 @@ export default function Editor({ ws, brand, ad, edit }) {
           {!doc && !error && <div className="ed__wait">Loading</div>}
           {doc && waiting && <div className="ed__wait">Preparing this clip's preview…</div>}
         </div>
+        {edit.plans.length > 1 && (
+          <div ref={versionsRef} className="chips ed__corner ed__corner--left ed__versions" data-stack={stack || undefined} role="toolbar" aria-label="Versions">
+            {edit.plans.map((p) => (
+              <button key={p.file} type="button" className="chip" aria-pressed={p.file === plan.file} onClick={() => { pause(); setPlanFile(p.file); }}>{p.label}</button>
+            ))}
+          </div>
+        )}
+        {!panel && (
+          <div className="chips ed__corner ed__corner--right">
+            <button type="button" className="chip" aria-label="Open the panel" title="Open the panel: comments, media, export, settings" onClick={() => setPanel(true)}><IcPanelOpen /></button>
+          </div>
+        )}
         <div className="ed__bar">
-        <div className="chips" role="toolbar" aria-label="Versions">
-          {edit.plans.length > 1 && edit.plans.map((p) => (
-            <button key={p.file} type="button" className="chip" aria-pressed={p.file === plan.file} onClick={() => { pause(); setPlanFile(p.file); }}>{p.label}</button>
-          ))}
-        </div>
         <div className="chips ed__tools" role="toolbar" aria-label="Frame tools">
           {chip(IcCursor, 'Select: pick and move clips', 'V', () => setMode('edit'), mode === 'edit')}
-          {chip(IcQuote, 'Comment: mark spots to comment on', 'C', () => { setMode('comment'); setPanel(true); }, mode === 'comment', pending.length || null)}
+          {chip(IcQuote, 'Comment: mark spots to comment on', 'C', () => { setMode('comment'); openComments(); }, mode === 'comment', pending.length || null)}
           <i />
           {chip(IcType, 'Text: click or drag on the frame where it goes', 'T', () => setMode('text'), mode === 'text')}
           {chip(IcShape, 'Shape: click or drag on the frame where it goes', 'R', () => setMode('shape'), mode === 'shape')}
           {nextZone && <><i /><ZoneButton mode={zone} onClick={nextZone} className="chip" /></>}
         </div>
-        <div className="chips" role="toolbar" aria-label="Export and settings">
-          {exportChips}
-          <button type="button" className="chip" data-pop aria-label="Video settings" title="Video settings: size, background, frame rate, loudness" aria-pressed={pop?.kind === 'video'} disabled={!cur}
-            onClick={(ev) => { const rect = ev.currentTarget.getBoundingClientRect(); setPop(pop?.kind === 'video' ? null : { kind: 'video', rect, x: rect.left + rect.width / 2, side: 'above' }); }}><IcGear /></button>
         </div>
         </div>
-        </div>
-        {!panel && <div className="ed__grip ed__grip--side ed__grip--out" role="separator" aria-orientation="vertical" aria-label="Drag to open the comments" title="Drag to open the comments" onPointerDown={resizePanel} />}
+        {!panel && <div className="ed__grip ed__grip--side ed__grip--out" role="separator" aria-orientation="vertical" aria-label="Drag to open the panel" title="Drag to open the panel" onPointerDown={resizePanel} />}
         {panel && (
-          <aside className="ed__panel" aria-label="Comments">
-            <div className="ed__grip ed__grip--side" role="separator" aria-orientation="vertical" aria-label="Drag to resize the comments, all the way right to close them; double-click for the usual width" title="Drag to resize, or right to close · double-click for the usual width" onPointerDown={resizePanel} onDoubleClick={() => setPanelW(null)} />
-            <Comments byTime comments={comments} focus={focus} lit={lit} onLit={setLit} onPick={pick} onReview={review} onAction={commentAction} lead={lead} onHide={() => setPanel(false)}
-              hint="Write below for the playhead's moment, click or drag on the frame to mark a spot, or drag along the ruler in Comment mode for a stretch." />
-            {/* on the playhead's moment (following it), or the stretch or spot marked */}
-            <Composer inputRef={addRef} pill={aim || clock(t, true)} set={!!aim} onClear={() => { setDraft(null); setRange(null); }} onSend={sendAdd}
-              pills={about.map((x) => ({ key: `${x.id}:${x.li}`, label: x.label, onRemove: () => setAbout((a) => a.filter((y) => y !== x)) }))}
-              pillTitle={aim ? 'What the comment is on' : 'The playhead\'s moment: drag along the ruler in Comment mode for a stretch, or on the frame for a spot'} />
+          <aside className="ed__panel" aria-label="Panel">
+            <div className="ed__grip ed__grip--side" role="separator" aria-orientation="vertical" aria-label="Drag to resize the panel, all the way right to close it; double-click for the usual width" title="Drag to resize, or right to close · double-click for the usual width" onPointerDown={resizePanel} onDoubleClick={() => setPanelW(null)} />
+            <div className="ed__tabs" role="tablist">
+              {TABS.map(([k, name, title, Icon]) => (
+                <button key={k} type="button" role="tab" className="ed__tab" aria-selected={tab === k} title={title} aria-label={name} onClick={() => setTab(k)}>
+                  <Icon />{tab === k && <span className="ed__tab-name">{name}</span>}
+                  {k === 'comments' && pending.length > 0 && <span className="ed__count">{pending.length}</span>}
+                  {k === 'export' && exporting && <span className="ed__count">{Math.round((exp.progress || 0) * 100)}%</span>}
+                </button>
+              ))}
+              <div className="spacer" />
+              <button type="button" className="ed__history" title="Close the panel" aria-label="Close the panel" onClick={() => setPanel(false)}><IcPanelClose /></button>
+            </div>
+            {tab === 'comments' && (
+              <>
+                <Comments byTime comments={comments} focus={focus} lit={lit} onLit={setLit} onPick={pick} onReview={review} onAction={commentAction} lead={lead}
+                  hint="Write below for the playhead's moment, click or drag on the frame to mark a spot, or drag along the ruler in Comment mode for a stretch." />
+                {/* on the playhead's moment (following it), or the stretch or spot marked */}
+                <Composer inputRef={addRef} pill={aim || clock(t, true)} set={!!aim} onClear={() => { setDraft(null); setRange(null); }} onSend={sendAdd}
+                  pills={about.map((x) => ({ key: `${x.id}:${x.li}`, label: x.label, onRemove: () => setAbout((a) => a.filter((y) => y !== x)) }))}
+                  pillTitle={aim ? 'What the comment is on' : 'The playhead\'s moment: drag along the ruler in Comment mode for a stretch, or on the frame for a spot'} />
+              </>
+            )}
+            {tab === 'use' && <div className="lib"><div className="lib__list"><InUse clips={clips} thumb={thumbOf} onPick={useClip} /></div></div>}
+            {(tab === 'library' || tab === 'shared') && doc && (
+              <Library key={tab} from={sources[tab]} label={tab === 'shared' ? 'shared library' : 'library'} swaps={swaps || null}
+                onAdd={(r) => addMedia(r, sources[tab])} onReplace={(r) => swapMedia(r, sources[tab])} />
+            )}
+            {tab === 'export' && (
+              <div className="ed__export">
+                <button type="button" className="btn" disabled={!cur || exporting} onClick={() => api({ export: plan.file }).catch((er) => setError(er.message))}>
+                  <IcDl />{exporting ? `Exporting ${Math.round((exp.progress || 0) * 100)}%` : `Export ${edit.plans.length > 1 ? plan.label : 'the video'}`}
+                </button>
+                {exporting && <progress max={1} value={exp.progress || 0} />}
+                {exp?.state === 'failed' && <p className="ed__export-error">The export failed: {exp.error}</p>}
+                {exp?.state === 'done' && exp.out && <button type="button" className="btn btn--ghost" onClick={() => openFile(ws, brand, brandPath(ad, exp.out)).catch((er) => setError(er.message))}>Open {exp.out.split('/').pop()}</button>}
+                <p className="lib__note">An MP4 of {edit.plans.length > 1 ? 'the version shown' : 'the edit'} at full quality.</p>
+              </div>
+            )}
+            {tab === 'settings' && doc && <div className="ed__settings"><Settings doc={doc} set={setEdit} /></div>}
           </aside>
         )}
       </div>
@@ -777,7 +873,7 @@ export default function Editor({ ws, brand, ad, edit }) {
             if (to == null && li == null && ((mode === 'end' && by < 0) || (mode === 'start' && by > 0))) setGap({ track: doc.tracks.find((tr) => tr.clips.some((x) => x.id === c.id))?.name, t: mode === 'end' ? c.end - 1e-3 : c.at + 1e-3 });
           }}
           gap={gapRange && { track: gap.track, range: gapRange }} onGap={(track, t) => setGap(track ? { track, t } : null)} onCloseGap={closeGap}
-          onSkim={(x) => draw(x ?? live.current.t)} onOrder={orderTrack} onMoveStretch={moveClipStretch} onGroup={(names) => regroup((d) => ops.groupTracks(d, names))} onUngroup={(names) => regroup((d) => ops.ungroupTracks(d, names))}
+          onSkim={(x) => draw(x ?? live.current.t)} onOrder={orderTrack} onMoveStretch={moveClipStretch} onCopy={(c, by, to) => change(c, null, (d, ref) => ops.copyTo(d, ref, by, to))} onGroup={(names) => regroup((d) => ops.groupTracks(d, names))} onUngroup={(names) => regroup((d) => ops.ungroupTracks(d, names))}
           onOrderGroup={(g, before) => regroup((d) => ops.orderGroup(d, g, before))} onRenameGroup={(g, to) => changeEach((d) => ops.renameGroup(d, g, to))} onRename={(name, to) => changeEach((d) => ops.renameTrack(d, name, to))} onRemove={(name) => { changeEach((d) => ops.removeTrack(d, name)); setSel(null); }}>
           <button type="button" className="ed__play" onClick={() => (playing ? pause() : play())} aria-label={playing ? 'Pause' : 'Play'}>
             {playing ? <IcPause /> : <IcPlay />}
@@ -789,8 +885,7 @@ export default function Editor({ ws, brand, ad, edit }) {
       )}
       <BrandColors.Provider value={colors}>
         {pop?.kind === 'clip' && picked && <Pop at={pop} onClose={closePop}><Inspector key={`${sel.id}.${sel.li}`} clip={picked} line={line} W={W} H={H} len={lenOf(picked)} fonts={{ ...brandFonts, ...doc.fonts }} fontUrl={url} fontRoles={fontRoles} all={picks.map((p) => ({ c: p.c, b: p.li != null ? p.c.lines[p.li] : p.c }))} looks={looks} onLooks={saveLooks} edit={changePicked} name={line ? line.text : labelOf(picked)}
-            src={picked.src && url(picked.src)} saved={lib[picked.src]} onSource={applySource} swap={picks.length > 1 ? null : { ...swap, pick: swapMedia }} onDuplicate={line ? null : tools.duplicate} onSplit={line || picks.length > 1 ? null : t > picked.at + ops.MIN / 2 && t < picked.end - ops.MIN / 2 ? tools.split : false} onDelete={tools.remove} onClose={closePop} /></Pop>}
-        {pop?.kind === 'video' && doc && <Pop at={pop} onClose={closePop}><Settings doc={doc} set={setEdit} onClose={closePop} /></Pop>}
+            src={picked.src && url(picked.src)} saved={lib[picked.src]} onSource={applySource} swap={picks.length > 1 ? null : { ...sources.library, pick: swapMedia }} onDuplicate={line ? null : tools.duplicate} onSplit={line || picks.length > 1 ? null : t > picked.at + ops.MIN / 2 && t < picked.end - ops.MIN / 2 ? tools.split : false} onDelete={tools.remove} onClose={closePop} /></Pop>}
       </BrandColors.Provider>
     </div>
   );

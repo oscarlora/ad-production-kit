@@ -844,6 +844,48 @@ kbd { font: inherit; font-size: var(--text-xs); color: var(--muted); background:
 .ed__panel { position: relative; overflow: hidden; min-width: 0; min-height: 0; display: flex; flex-direction: column; gap: 10px; padding: 12px 12px 10px; background: var(--bg); border-left: 1px solid var(--line); }
 @container (max-width: 760px) { .ed__main[data-panel] .ed__panel { border-left: 0; border-top: 1px solid var(--line); } }
 .ed__panel > .ed__comments { flex: 1; min-height: 0; max-height: none; }
+.ed__panel { container: panel / inline-size; }
+/* Its tabs: icons, the open one named when there's room; closing the panel at the end */
+.ed__tabs { display: flex; align-items: center; gap: 2px; margin: -4px -2px 0; }
+.ed__tab { display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 7px; font: inherit; font-size: var(--text-xs); color: var(--muted); white-space: nowrap; background: none; border: 0; border-radius: var(--radius-sm); cursor: pointer; }
+.ed__tab:hover, .ed__tab[aria-selected="true"] { color: var(--fg); }
+.ed__tab[aria-selected="true"] { background: var(--fill); }
+.ed__tab svg { flex: none; width: 15px; height: 15px; }
+.ed__tab .ed__count { font-size: 10px; }
+@container panel (max-width: 300px) { .ed__tab-name { display: none; } }
+.ed__export { display: flex; flex-direction: column; align-items: flex-start; gap: 10px; }
+.ed__export .btn svg { width: 14px; height: 14px; }
+.ed__export progress { width: 100%; }
+.ed__settings { flex: 1; min-height: 0; overflow: auto; margin: 0 -12px; padding: 0 12px; }
+/* Media (the panel's In use, Library and Shared; the inspector's Replace): pictures as tiles, sounds as rows to hear */
+.lib { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 8px; }
+.lib__list { flex: 1; min-height: 0; overflow: auto; display: flex; flex-direction: column; gap: 8px; }
+.lib__note { color: var(--muted); font-size: var(--text-xs); }
+.lib__grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(80px, 1fr)); gap: 4px; }
+.lib__tile { position: relative; aspect-ratio: 3 / 4; overflow: hidden; background: var(--fill); border-radius: var(--radius-sm); cursor: pointer; }
+.lib__tile:hover::after { content: ''; position: absolute; inset: 0; border: 1px solid var(--fg); border-radius: inherit; pointer-events: none; }
+.lib__tile img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.lib__dur { position: absolute; right: 3px; bottom: 3px; padding: 0 4px; font-size: 10px; line-height: 14px; color: var(--fg); background: var(--glass); border-radius: 3px; font-variant-numeric: tabular-nums; }
+.lib__act { display: none; padding: 0 6px; font: inherit; font-size: 10px; line-height: 18px; color: var(--fg); background: var(--glass); border: 0; border-radius: 3px; cursor: pointer; }
+.lib__tile .lib__act { position: absolute; left: 3px; top: 3px; }
+.lib__tile:hover .lib__act, .lib__sound:hover .lib__act, .lib__act:focus-visible { display: block; }
+.lib__act:hover { color: var(--bg); background: var(--fg); }
+.lib__sounds, .lib__use { list-style: none; display: flex; flex-direction: column; gap: 2px; }
+.lib__sound { display: flex; align-items: center; gap: 8px; padding: 4px 8px 4px 4px; border-radius: var(--radius-sm); cursor: pointer; }
+.lib__sound:hover { background: var(--fill); }
+.lib__hear { flex: none; display: grid; place-items: center; width: 24px; height: 24px; padding: 0; color: var(--fg); background: var(--fill); border: 0; border-radius: 50%; cursor: pointer; }
+.lib__sound:hover .lib__hear { background: var(--bg); }
+.lib__hear svg { width: 10px; height: 10px; }
+.lib__name { flex: 1; min-width: 0; overflow: hidden; font-size: var(--text-xs); text-overflow: ellipsis; white-space: nowrap; }
+.lib__len { font-size: 10px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.lib__used { display: flex; align-items: center; gap: 8px; padding: 3px 0; }
+.lib__used-pic { flex: none; display: grid; place-items: center; width: 40px; height: 40px; padding: 0; overflow: hidden; color: var(--muted); background: var(--fill); border: 0; border-radius: var(--radius-sm); cursor: pointer; }
+.lib__used-pic img, .lib__used-pic video { display: block; width: 100%; height: 100%; object-fit: cover; }
+.lib__used-pic svg { width: 16px; height: 16px; }
+.lib__used-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.lib__times { display: flex; flex-wrap: wrap; gap: 2px; }
+.lib__time { padding: 0 5px; font: inherit; font-size: 10px; line-height: 18px; color: var(--muted); background: var(--fill); border: 0; border-radius: 3px; cursor: pointer; font-variant-numeric: tabular-nums; }
+.lib__time:hover { color: var(--fg); }
 /* The new comment's field: its pill (what it is on), then the text, the send arrow in the corner */
 .ed__write { position: relative; display: block; padding: 7px 40px 7px 8px; background: var(--fill); border: 1px solid var(--line); border-radius: var(--radius-sm); cursor: text; transition: border-color var(--dur) var(--ease-out); }
 .ed__write:hover { border-color: var(--line-strong); }
@@ -864,11 +906,14 @@ kbd { font: inherit; font-size: var(--text-xs); color: var(--muted); background:
 /* The frame's tools, under it: the two modes as a segmented control, then what acts at the playhead */
 /* The versions in the preview's top left corner; Export and the edit's settings in its top right */
 /* The bar under the frame: versions left, the frame's tools centered, export and settings right */
-.ed__bar { width: 100%; display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 8px; padding: 0 12px; }
-.ed__bar > :first-child { justify-self: start; }
-.ed__bar > :last-child { justify-self: end; }
-.ed__bar .chip { padding: 0 8px; }
-.ed__bar .chip svg { width: 15px; height: 15px; }
+.ed__bar { width: 100%; display: flex; justify-content: center; align-items: center; padding: 0 12px; } /* the frame's tools, centered under it */
+/* Over the preview's top corners: the versions on the left (a row, or a column when a row would reach the frame), export and settings on the right */
+.ed__corner { position: absolute; z-index: 4; top: 12px; }
+.ed__corner--left { left: 12px; }
+.ed__corner--right { right: 12px; }
+.ed__versions[data-stack] { flex-direction: column; align-items: stretch; max-height: calc(100% - var(--tools-h) - 24px); overflow-y: auto; } /* a column when a row would reach the frame */
+:is(.ed__bar, .ed__corner) .chip { padding: 0 8px; }
+:is(.ed__bar, .ed__corner) .chip svg { width: 15px; height: 15px; }
 .ed__tools .chip:disabled { opacity: 0.5; cursor: default; }
 .ed__tools i { width: 1px; height: 14px; margin: 0 3px; background: var(--line-strong); }
 .ed__stage[data-mode="edit"] { cursor: default; } /* picking and moving clips; commenting keeps the speech bubble */
@@ -899,16 +944,7 @@ kbd { font: inherit; font-size: var(--text-xs); color: var(--muted); background:
 /* Replace: the library's files of the clip's kind, a small grid of their pictures (a list of names for sounds) */
 .insp__swap { display: flex; flex-direction: column; gap: 6px; }
 .insp__swap > .btn { align-self: flex-start; }
-.insp__swap-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; max-height: 220px; overflow: auto; }
-.insp__swap-grid[data-kind="audio"] { grid-template-columns: 1fr; }
-.insp__swap-item { position: relative; aspect-ratio: 3 / 4; padding: 0; overflow: hidden; background: var(--fill); border: 0; border-radius: var(--radius-sm); cursor: pointer; }
-.insp__swap-grid[data-kind="audio"] .insp__swap-item { aspect-ratio: auto; padding: 6px 8px; text-align: left; }
-.insp__swap-item:hover { box-shadow: inset 0 0 0 1px var(--fg); }
-.insp__swap-item img { width: 100%; height: 100%; object-fit: cover; display: block; }
-.insp__swap-name { font-size: var(--text-xs); color: var(--fg); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; display: block; }
-.insp__swap-dur { position: absolute; right: 3px; bottom: 3px; padding: 0 4px; font-size: 10px; line-height: 14px; color: var(--fg); background: var(--glass); border-radius: 3px; font-variant-numeric: tabular-nums; }
-.insp__swap-grid[data-kind="audio"] .insp__swap-dur { top: 6px; bottom: auto; }
-.insp__swap-note { grid-column: 1 / -1; color: var(--muted); font-size: var(--text-xs); }
+.insp__swap-list { max-height: 240px; overflow: auto; display: flex; flex-direction: column; gap: 6px; }
 .insp__sec h3 { font-size: var(--text-sm); font-weight: 500; }
 .insp__sec[data-closed] h3 { color: var(--muted); }
 .insp__more { display: flex; justify-content: space-between; width: 100%; padding: 0; font: inherit; color: var(--muted); background: none; border: 0; cursor: pointer; }
