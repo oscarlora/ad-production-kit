@@ -16,7 +16,9 @@
 //       "outputs": ["workspaces/<WS>/Acme/outputs/41_..._.png"],   //   repo-relative, or absolute
 //       "generatedAt": "<iso>"
 //     },
-//     "sentTo":    { "drive": "<url>", "notion": "<url>" }             // where it was uploaded (upload-to-*)
+//     "sentTo":    { "drive": "<url>", "notion": "<url>",              // where it was uploaded (upload-to-*); an Air
+//                    "air": "app.air.inc/b/…", "airShare": "app.air.inc/a/…" }  // board: internal link to edit it,
+//                                                                       // public one for cards (never the internal)
 //   }
 import { readFileSync, readdirSync, statSync, writeFileSync, existsSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -63,8 +65,9 @@ for (const r of recs) {
 }
 writeFileSync(join(outputs, 'index.md'), indexMarkdown({
   title: 'Ads index', noun: 'ad', from: 'outputs/json/*.json',
-  cols: ['ID', 'Status', 'Product', 'Persona', 'Awareness', 'Angle', 'Format', 'Hook', 'Output'],
-  rows: recs.map((r) => [r.id, r.status, r.concept?.product, r.concept?.persona, r.concept?.awareness, r.concept?.angle, r.concept?.format, hook(r), r.generation?.output]),
+  cols: ['ID', 'Status', 'Product', 'Persona', 'Awareness', 'Angle', 'Format', 'Hook', 'Output', 'Sent to'],
+  rows: recs.map((r) => [r.id, r.status, r.concept?.product, r.concept?.persona, r.concept?.awareness, r.concept?.angle, r.concept?.format, hook(r), r.generation?.output,
+    Object.entries(r.sentTo || {}).filter(([, u]) => /^https?:/.test(u)).map(([k, u]) => `[${k}](${u})`).join(' ')]),
 }));
 console.log(`wrote ${join(outputs, 'index.md')} (${recs.length} ads)`);
 

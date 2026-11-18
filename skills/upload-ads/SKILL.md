@@ -78,7 +78,9 @@ the plan reports any it skips.
 - **Page body = the filename heading + its image, per ad.** No intro text, no cover.
 - **Video:** upload the files to Drive first, then set the page's **Ad link** to the Drive folder
   URL the Drive upload prints, and **Media = Video**.
-- **Links are real Drive URLs**, never a local or mapped-drive path.
+- **Links are real Drive URLs**, never a local or mapped-drive path. An Air board goes on the card as
+  its public link (`app.air.inc/a/…`, Share), never the internal one (`app.air.inc/b/…`); the record
+  keeps both (`sentTo.airShare`, `sentTo.air`), and you open the internal one to replace files.
 - **Writing to an existing card:** if two cards share an ID, match by name and status, never the
   first hit.
 - **Status** as directed (e.g. `Pending Client Review`). **Headline / Primary Text** from
