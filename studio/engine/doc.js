@@ -180,6 +180,8 @@ const cutKeys = (v, a, b) => {
 };
 const cutValues = (o, a, b) => eachKeyed(o, (h, k, v) => { h[k] = cutKeys(v, a, b); });
 // A sound bed runs alone on its track; a voice track's first take (from 0, past 5 s) is not one.
+// Not heard: a clip muted, on a muted track, or turned all the way down (silent B-roll).
+export const silent = (tr, c) => !!(tr.mute || c.mute || (typeof c.volume === 'number' && c.volume <= -60));
 export const bedOn = (tr, c) => isBed(c) && (tr.clips || []).length === 1;
 // Remove [a, b] from every track of a document (times to the millisecond, so cut edges meet exactly).
 export function cutDoc(doc, a, b) {
@@ -195,7 +197,7 @@ export function cutDoc(doc, a, b) {
       if (c.lines) c.lines = c.lines.filter((l) => !(l.words?.length ? l.words.every(([, s, e]) => s >= a && e <= b) : l.at >= a && l.end <= b)).map((l) => ({ ...l, at: shift(l.at), end: shift(l.end), ...(l.words && { words: l.words.map(([w, s, e, ...x]) => [w, shift(s), shift(e), ...x]) }) }));
       if (end <= a || at >= b) { if (at >= b) { c.at = r3(at - d); if (c.end != null) c.end = r3(end - d); } out.push(c); continue; }
       if (at >= a && end <= b) continue; // wholly inside: gone
-      if (at < a && end > b && bedOn(tr, c)) { c.end = r3(end - d); out.push(c); continue; } // a music bed plays on unbroken
+      if (at < a && end > b && (bedOn(tr, c) || silent(tr, c))) { c.end = r3(end - d); out.push(c); continue; } // a music bed, or silent B-roll, plays on unbroken (no jump cut inside the shot), losing its tail
       if (at < a && end > b && ['video', 'audio'].includes(clipType(c)) && !c.loop) { // a video or sound spanning the cut: split, the second part skips the cut's source
         out.push({ ...c, end: a });
         out.push({ ...c, at: a, in: r3((c.in ?? 0) + (b - at) * rate), ...(c.end != null && { end: r3(end - d) }), transition: undefined });

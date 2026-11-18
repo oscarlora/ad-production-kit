@@ -21,7 +21,9 @@ the ad's **Edit** step: preview, timeline, and a side panel (review comments, th
 2. **Write the document:** tracks top to bottom (hook and text, captions, video, voice, music, SFX),
    every time on the timeline clock, one clip at a time per track (what overlaps in time goes on its own track; Studio shows it that way and saves it so on the user's first edit). Clips trim with `in`, play at `rate` and get `transition`s. Studio labels a media clip by its file name; give it a `name` only to link a take's picture and voice. A speaker's
    take goes in whole: `tighten` finds where its speech starts and ends (a transcript's word ends run early).
-   Anything that changes over time (zoom, volume, saturation…) takes keyframes.
+   Anything that changes over time (zoom, volume, saturation…) takes keyframes. An element built from several tracks
+   (an end card and its offer lines, a hook's stacked text and badge, a motion graphic, a list) goes in one `group`
+   named for it (`"group": "End card"` on each, the tracks together); Studio shows it folded into one row.
 3. **Captions:** `captions --words <transcript or song timing>` writes word-timed lines (**caption-video**).
 4. **Check:** `check` (it also flags a cut into speech, which listening misses, and starts in the background
    whatever Studio's preview would otherwise make on first play, so playback never stalls), and `frames --at …`
@@ -130,7 +132,9 @@ across each join.
   phrase that names a motion ("up and down") can take a literal camera move: frame that shot a little
   tighter from its first frame so the move has room without a visible zoom. Keyframe `scale` with an
   `origin` on the subject. None during an
-  on-screen list; text never rides a zoom.
+  on-screen list; text never rides a zoom. Stills (photos, generated images) get the same planning, each its own move
+  from its line (a hit on the word it names, a slow push, a hold that creeps in, a pull-back reveal), never one
+  identical push on every image. A keyframe's easing sits on the keyframe that starts its segment.
 - **Tracking** — a zoom or overlay on something that moves (a label, a jar, a hand) follows it
   frame by frame: `track --clip <name> --at <t> --box x,y,w,h`, with `--follow` for the overlays and
   `--zoom` to zoom the clip onto it.
@@ -148,7 +152,10 @@ across each join.
   move, a reveal, a list item) on a line that is a joke or a hit, never as decoration or on a calm line, and goes when what it marks goes or moves (`check` flags one left
   marking nothing). Time each effect from its peak (**generate-sfx**, Place). The music sits at one
   flat level (**add-music**); `moves` lists where the picture moves, for effects on actions.
-  A noisy or mumbled voice: **generate-voice** (`isolate`, `patch`).
+  A noisy or mumbled voice: **generate-voice** (`isolate`, `patch`). With no music (ASMR), every
+  shot plays its own sound, voices included; a voice comes out only where it fights the text, with
+  another shot's handling sound under it. Even out the shots' levels (`volume` in dB): a cream going on
+  is often ~25 dB under a machine.
 - **Proof visuals** — big and high-contrast, with a thin `border`, cutting in. A review shows as one card, the
   photo on the left and the words on the right, both one person's own (a store's results section; never a drawing, or
   someone else's photo beside a review). A diagram that explains (where fat sits) goes full screen with its point

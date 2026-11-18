@@ -7,7 +7,7 @@
 // most MEDIA_JOBS videos (default 2, 1 on a light computer) are worked at once.
 // Near-duplicates (re-exports) are skipped conservatively:
 //   image — perceptual hash close in any rotation AND the pixels match.
-//   video — duration within 0.05 s AND (same original name, or matching frame hashes).
+//   video — duration within 0.05 s AND (same original name, or matching frame hashes AND poster pixels).
 //
 // Derivatives (keyed by id, under _catalog/):
 //   image → thumbs/<id>.jpg (~400px)  proxies/<id>.jpg (~1536px, what Gemini analyzes)
@@ -188,6 +188,7 @@ const S = 256, B = S / 16;
 const HASH_MAX = 40;      // of 496 bits: candidates for the pixel check (re-exports ≤5, unrelated ≥57)
 const PIXELS_MAX = 0.015; // share of pixels off by >18/255 (re-exports ≤0.01, burst shots ≥0.035)
 const FRAMES_MAX = 40;    // mean bits apart over a video's sampled frames
+const VIDEO_PIXELS_MAX = 0.004; // of its poster frame (re-exports ≤0.001, an edit of the shot ≥0.01)
 const DUR_TOL = 0.05;
 const GRAY = ['-vf', `scale=${S}:${S}:flags=area,format=gray`, '-f', 'rawvideo', '-'];
 const asGray = (r) => (r?.stdout?.length === S * S ? new Uint8Array(r.stdout) : null);
@@ -290,7 +291,12 @@ function nearDupFinder(paths, records) {
         for (const { c, d, named } of near) {
           const why = `${c.batch ? `${c.batch} (this batch)` : c.id}: duration ${fp.duration.toFixed(2)} s`;
           if (named && (d == null || d <= 2 * FRAMES_MAX)) return { id: c.id, reason: `same name + ${why}${d != null ? `, frames ${d}/496 bits apart` : ''}` };
-          if (d != null && d <= FRAMES_MAX) return { id: c.id, reason: `${why}, frames ${d}/496 bits apart` };
+          if (d == null || d > FRAMES_MAX) continue;
+          // Same shot, but an edit of it (a person changed, an object removed) differs in its pixels: kept.
+          const poster = !c.batch && grayImage(join(paths.thumbs, `${c.id}.jpg`)), own = poster && grayFrame(file, Math.min(1, round(c.rec.file.duration, 1) / 10));
+          const off = own ? pixelsOff(own, poster) : 0;
+          if (off > VIDEO_PIXELS_MAX) { console.error(`  ${basename(file)}: same shot as ${c.id} but ${(off * 100).toFixed(1)}% of pixels differ — an edit of it, kept`); continue; }
+          return { id: c.id, reason: `${why}, frames ${d}/496 bits apart` };
         }
       }
       return null;

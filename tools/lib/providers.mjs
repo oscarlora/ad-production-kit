@@ -23,6 +23,8 @@ export const MODELS = {
     doc: 'https://docs.kie.ai/market/google/nanobanana-2-1.md' },
   'seedance-2.5':          { kind: 'video', kie: 'bytedance/seedance-2-5', sunra: 'bytedance/seedance-2.5', gateway: 'bytedance/seedance-2.5',
     doc: 'https://docs.kie.ai/market/bytedance/seedance-2-5.md' },
+  'gemini-omni-1.2-flash': { kind: 'video', kie: 'google/gemini-omni-flash-1-2', sunra: 'google/gemini-omni-1.2-flash', fallback: 'seedance-2.5',
+    doc: 'https://docs.kie.ai/market/google/gemini-omni-flash-1-2.md' },
   'gemini-3.8-flash-tts':  { kind: 'speech', kie: 'google/gemini-3-8-flash-tts', sunra: 'google/gemini-3.8-flash-tts', gateway: 'google/gemini-3.8-flash-tts',
     doc: 'https://docs.kie.ai/market/google/gemini-3-8-flash-tts.md' },
 };

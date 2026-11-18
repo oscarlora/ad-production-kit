@@ -74,6 +74,9 @@ into this section as a general rule.
 
 Default to a realistic, handheld, casually composed iPhone photo, not a styled brand shot: imperfect and grainy, noisy shadows, no glare, no extreme softness on skin, no specular polish. Always write the exact phrase **"amateur, user generated iPhone photo"** (for video, **"amateur, user generated iPhone video"**) in any prompt meant to read as real (UGC scenes, start frames, backgrounds behind faux UI, lifestyle shots) unless the user asks otherwise.
 
+A realistic scene starts from a real one: find a frame of a similar scene in the media library (**search-media**) or a photo, pass it as image 1, and ask only for the changes. Replace the person in it unless their consistency is the point. A frame keeps the real detail and quality that a scene described from scratch loses.
+Recasting someone else's footage (a creator's clip, made to fit another persona or to reuse) changes it completely: a different person, clothes and scene, keeping only framing, timing, gestures and the product. A few added wrinkles still reads as the same creator. The product is never touched: say the jar, label and the cream's colour and texture stay pixel-identical in every frame, and never write "no text", which erases or redraws the label.
+
 ## Filename convention (canonical — every other skill points here)
 
 Every ad gets its own folder in `outputs/`. A render lands in `drafts/`; on approval, move it to
@@ -96,7 +99,9 @@ Every ad gets its own folder in `outputs/`. A render lands in `drafts/`; on appr
   concept is a new ad with its own ID.
 - **Concept** — 2–4 words naming the angle's core message (`Greens-Beat-Pills`), not a line lifted
   from the script.
-- **Format** — e.g. `Static`, `UGC`, `Voiceover-Mashup`, `Voiceoverless-Mashup`, `Podcast`, `Animation`, `Slides`, `Motion`, `Song`.
+- **Format** — e.g. `Static`, `UGC`, `Voiceovered-Mashup`, `Podcast`, `Animation`, `Slides`, `Motion`, `Song`, `Text-Over-B-Roll`.
+  A Voiceovered Mashup is a voiceover over visuals that show closely what each line says: existing footage
+  first, and AI or motion graphics only for what it lacks or doesn't fit.
 - **Awareness** — the stage this ad targets (**ideate-personas-angles**): `Unaware`, `Problem-Aware`,
   `Solution-Aware`, `Product-Aware` or `Most-Aware`.
 - Underscores between parts, hyphens inside a part (`Disappearing-Woman`).

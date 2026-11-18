@@ -396,11 +396,12 @@ kbd { font: inherit; font-size: var(--text-xs); color: var(--muted); background:
 
 /* ---- Media grid: each card is a .media-frame; the open button fills it, select and actions float on top ---- */
 .g-card__open { position: absolute; inset: 0; padding: 0; border: 0; font: inherit; background: none; cursor: zoom-in; }
-.g-card__open > img, .g-card__open > canvas, .g-card__scrub { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
-.g-card__open > canvas { color: var(--faint); }
-.g-card__open > img { object-fit: cover; }
-.g-card__scrub { background-repeat: no-repeat; opacity: 0; transition: opacity var(--dur) var(--ease-out); }
-.g-card:hover .g-card__scrub { opacity: 1; }
+.g-card__open > canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; color: var(--faint); }
+/* A library file's picture, scrubbed on hover (Thumb.js): the Media page's cards, the editor's library tiles */
+.thumb { position: absolute; inset: 0; display: block; overflow: hidden; }
+.thumb > img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.thumb__scrub { position: absolute; background-repeat: no-repeat; opacity: 0; pointer-events: none; transition: opacity var(--dur) var(--ease-out); }
+.thumb:hover .thumb__scrub { opacity: 1; }
 .g-card:has(> .g-card__open:focus-visible) { box-shadow: var(--focus-ring); }
 .g-card__meta {
   position: absolute; left: 0; right: 0; bottom: 0;
@@ -864,7 +865,6 @@ kbd { font: inherit; font-size: var(--text-xs); color: var(--muted); background:
 .lib__grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(80px, 1fr)); gap: 4px; }
 .lib__tile { position: relative; aspect-ratio: 3 / 4; overflow: hidden; background: var(--fill); border-radius: var(--radius-sm); cursor: pointer; }
 .lib__tile:hover::after { content: ''; position: absolute; inset: 0; border: 1px solid var(--fg); border-radius: inherit; pointer-events: none; }
-.lib__tile img { display: block; width: 100%; height: 100%; object-fit: cover; }
 .lib__dur { position: absolute; right: 3px; bottom: 3px; padding: 0 4px; font-size: 10px; line-height: 14px; color: var(--fg); background: var(--glass); border-radius: 3px; font-variant-numeric: tabular-nums; }
 .lib__act { display: none; padding: 0 6px; font: inherit; font-size: 10px; line-height: 18px; color: var(--fg); background: var(--glass); border: 0; border-radius: 3px; cursor: pointer; }
 .lib__tile .lib__act { position: absolute; left: 3px; top: 3px; }
@@ -1039,14 +1039,19 @@ button.num__swatch { border: 1px solid var(--line-strong); }
 .ed-comment[aria-current] { box-shadow: 0 0 0 1.5px var(--fg); }
 .ed-comment__head { display: flex; align-items: center; gap: 8px; min-height: 24px; }
 .ed-comment__lead { flex: 1; min-width: 0; padding: 0; font: inherit; text-align: left; color: inherit; background: none; border: 0; cursor: pointer; }
-.ed-comment__time { color: var(--muted); font-variant-numeric: tabular-nums; }
-.ed-comment__num { display: inline-block; min-width: 1.2rem; color: var(--fg); font-weight: 600; }
+.ed-comment__tags { display: flex; align-items: center; gap: 8px; min-width: 0; color: var(--muted); font-variant-numeric: tabular-nums; }
+.ed-comment__tag { flex: none; display: inline-flex; align-items: center; gap: 4px; }
+.ed-comment__tag svg { width: 12px; height: 12px; }
+.ed-comment__clips { flex: 1 1 auto; min-width: 0; } /* the clips it is about */
+.ed-comment__clips > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ed-comment__num { flex: none; display: grid; place-items: center; min-width: 20px; height: 20px; padding: 0 5px; font-size: var(--text-xs); font-weight: 600; line-height: 1; font-variant-numeric: tabular-nums; color: var(--bg); background: var(--muted); border-radius: 10px; } /* colored like its dot on the ruler */
+.ed-comment__num[data-status="seen"] { background: var(--info); }
+.ed-comment__num[data-status="done"] { background: var(--success); }
 .ed-comment__stage { display: inline-flex; align-items: center; gap: 6px; flex: none; font-size: var(--text-xs); font-weight: 500; color: var(--muted-emphasis); white-space: nowrap; }
 .ed-comment[data-status="done"] .ed-comment__stage { color: var(--fg); }
 .ed-comment__more { display: flex; gap: 2px; max-width: 0; overflow: hidden; opacity: 0; transition: opacity var(--dur) var(--ease-out), max-width var(--dur) var(--ease-out); } /* takes no room until hovered, so the stage sits at the edge */
 .ed-comment:hover .ed-comment__more, .ed-comment:focus-within .ed-comment__more { max-width: 52px; margin-right: -4px; opacity: 1; }
 .ed-comment__act { display: grid; place-items: center; width: 24px; height: 24px; padding: 0; color: var(--muted); background: none; border: 0; border-radius: var(--radius-sm); cursor: pointer; transition: color var(--dur) var(--ease-out), background-color var(--dur) var(--ease-out); }
-.ed-comment__clips { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } /* the clips it is about */
 .ed-comment__act svg { width: 14px; height: 14px; }
 .ed-comment__act:hover { color: var(--fg); background: var(--fill); }
 .ed-comment .ft-thread { padding: 0; }
@@ -1136,6 +1141,7 @@ textarea.ed__add { display: block; width: 100%; min-height: 36px; padding: 8px 4
 .tl-gbtn { margin: 0 -4px 0 4px; padding: 0 8px; height: 20px; font: inherit; font-size: 11px; color: var(--bg); background: var(--fg); border: 0; border-radius: 10px; cursor: pointer; }
 .tl-track[data-over="top"] { box-shadow: inset 0 2px var(--fg); }
 .tl-track[data-over="bottom"] { box-shadow: inset 0 -2px var(--fg); }
+.tl-track[data-over="into"] { box-shadow: inset 0 0 0 1.5px var(--fg); } /* a track dropped here goes into the group */
 .tl-track[data-drop] > .tl-lane { background: var(--fill-soft); } /* where a dragged clip will land */
 .tl-wave { position: absolute; left: 0; bottom: 0; width: 100%; height: 100%; color: var(--faint); }
 .tl-film { position: absolute; left: 0; top: 16px; width: 100%; height: 38px; display: block; }
@@ -1171,7 +1177,8 @@ textarea.ed__add { display: block; width: 100%; min-height: 36px; padding: 8px 4
 .tl-span[data-status="seen"] { color: var(--info); }
 .tl-span[data-status="done"] { color: var(--success); }
 /* A picked gap: a faint band over its stretch of the lane, its Close button in the middle */
-.tl-gap { position: absolute; top: 2px; bottom: 2px; display: grid; place-items: center; background: color-mix(in srgb, var(--fg) 7%, transparent); box-shadow: inset 0 0 0 1px var(--line-strong); border-radius: 3px; pointer-events: none; }
+.tl-gap { position: absolute; z-index: 4; top: 2px; bottom: 2px; display: flex; align-items: center; justify-content: center; gap: 4px; background: color-mix(in srgb, var(--fg) 7%, transparent); box-shadow: inset 0 0 0 1px var(--line-strong); border-radius: 3px; pointer-events: none; }
+.tl-gap__close[data-quiet] { color: var(--fg); background: var(--glass); box-shadow: inset 0 0 0 1px var(--line-strong); }
 .tl-gap__close { pointer-events: auto; padding: 0 6px; height: 18px; font: inherit; font-size: 10px; white-space: nowrap; color: var(--bg); background: var(--fg); border: 0; border-radius: 9px; cursor: pointer; }
 .tl-box { position: absolute; z-index: 5; background: color-mix(in srgb, var(--fg) 6%, transparent); box-shadow: inset 0 0 0 1px var(--line-strong); border-radius: 2px; pointer-events: none; } /* the box being dragged to pick blocks */
 .tl-play { position: absolute; z-index: 2; top: 0; bottom: 0; left: var(--tl-name); right: 0; pointer-events: none; } /* holds the playhead over every track */

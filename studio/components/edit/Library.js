@@ -6,15 +6,17 @@ import { useEffect, useRef, useState } from 'react';
 import { apiBase, fileUrl } from '../../lib/client/api.js';
 import { clock } from '../../lib/client/format.js';
 import { IcPause, IcPlay, IcSound } from '../icons.js';
+import Thumb from '../Thumb.js';
 
 // A media library seen from an ad: the brand's (inputs/media) or the shared one. Its records are read once.
-// thumb/play: URLs; src: the path an edit in the ad's folder uses.
+// thumb/play: URLs; sprites: a video's sprite sheet (to scrub); src: the path an edit in the ad's folder uses.
 export function mediaSource(ws, brand, shared) {
   const base = shared ? '../../Shared/Library/inputs/media/' : 'inputs/media/';
   let recs;
   return {
     list: () => (recs ||= fetch(`${apiBase(ws, brand)}/media${shared ? '?shared' : ''}`).then((r) => r.json()).then((j) => j.records || [])),
     thumb: (rec) => fileUrl(ws, brand, `${base}_catalog/thumbs/${rec.id}.jpg`),
+    sprites: (rec) => rec.file.type === 'video' && rec.sprites && { ...rec.sprites, url: fileUrl(ws, brand, base + rec.sprites.sheet) },
     play: (rec) => fileUrl(ws, brand, base + rec.file.name),
     src: (rec) => `../../${base}${rec.file.name}`,
   };
@@ -60,7 +62,7 @@ export function Tiles({ hits, total, from, onPick, act }) {
         <div className="lib__grid">
           {pics.map((r) => (
             <div key={r.id} className="lib__tile" role="button" tabIndex={0} title={nameOf(r)} onClick={() => onPick(r)} onKeyDown={(ev) => { if (ev.key === 'Enter') onPick(r); }}>
-              <img loading="lazy" src={from.thumb(r)} alt="" />
+              <Thumb src={from.thumb(r)} sprites={from.sprites?.(r)} dur={r.file.duration || 0} ratio={3 / 4} />
               {r.file.duration > 0 && <span className="lib__dur">{clock(r.file.duration)}</span>}
               {extra(r)}
             </div>

@@ -10,8 +10,8 @@
 // the playhead, Shift+Z fits the whole edit, from the whole edit in view down to single frames; zoomed in, the timeline scrolls sideways and follows the playhead.
 // A track's name drags up or down to reorder the tracks and renames on a double click (onRename); hovered, it shows a bin that deletes the track (onRemove). Its eye hides its picture in the preview only; its speaker mutes or unmutes it in the edit. A track with no clips isn't shown.
 // A click on a track's name picks it (Shift or ⌘: several); ⌘G groups the picked tracks, ⇧⌘G takes them out of their group.
-// A group shows as a folder row over its tracks (indented): its chevron folds them into its row, its eye and speaker
-// act on all of them, its name drags the whole group and renames on a double click.
+// A group shows as a folder row over its tracks (indented), folded into it until opened: its chevron opens or folds them, its eye and speaker
+// act on all of them, its name drags the whole group and renames on a double click; a track dropped on it joins it.
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { hasSound, keyed, tin } from '../../engine/doc.js';
 import { clock } from '../../lib/client/format.js';
@@ -64,7 +64,7 @@ const Track = memo(function Track({ tr, dur, hide, onToggle, onMute, onRemove, o
   const hideLabel = `${hide ? 'Show' : 'Hide'} ${tr.name} (preview only)`, muteLabel = `${mute ? 'Unmute' : 'Mute'} ${tr.name}`;
   // A block's props: where it sits (as dragged), whether it is picked, and its grab.
   const block = (c, li, at, end) => {
-    const d = drag && drag.id === c.id && (drag.li ?? null) === li ? drag : null;
+    const d = drag && (drag.many ? li == null && drag.many.has(c.id) : drag.id === c.id && (drag.li ?? null) === li) ? drag : null;
     if (d) { if (d.mode !== 'end' && d.mode !== 'roll') at += d.d; if (d.mode !== 'start') end += d.d; }
     if (drag?.mode === 'roll' && drag.next === c.id && li == null) at += drag.d; // the clip after a rolled cut starts with it
     return {
@@ -114,11 +114,7 @@ const Track = memo(function Track({ tr, dur, hide, onToggle, onMute, onRemove, o
           return <div key={`cut-${a.id}`} className="tl-cut" data-drag={on ? '' : undefined} style={{ left: pct(a.end + (on ? drag.d : 0), dur) }}
             title="Drag the cut: right, the left clip plays on and the right one starts later; left, the opposite" onPointerDown={(e) => onGrab(e, a, null, b)} />;
         })}
-        {gap && (
-          <div className="tl-gap" style={{ left: pct(gap[0], dur), width: pct(gap[1] - gap[0], dur) }}>
-            <button type="button" className="tl-gap__close" title="Close the gap: everything after it moves up (Delete)" onPointerDown={(e) => e.stopPropagation()} onClick={onCloseGap}>Close gap</button>
-          </div>
-        )}
+        {gap && <GapBand gap={gap} dur={dur} onCloseGap={onCloseGap} />}
         {ghost && <div className="tl-clip" data-drag="" style={{ left: pct(ghost.at, dur), width: pct(ghost.end - ghost.at, dur) }}><span className="tl-label">{ghost.text}</span></div>}
         {tr.clips.flatMap((c) => keyTimes(c).map((k) => <span key={`${c.id}-${k}`} className="tl-key" style={{ left: pct(k, dur) }} />))}
         {keyed(tr.volume) && <Volume keys={tr.volume} dur={dur} />}
@@ -170,9 +166,21 @@ const Ruler = memo(function Ruler({ dur, pps, fps }) {
   );
 });
 
+// A picked empty stretch: Close gap takes it out of every track (when nothing is heard there elsewhere), and This track
+// (or group) closes it on that row's tracks alone.
+function GapBand({ gap, dur, onCloseGap }) {
+  const what = gap.group ? 'group' : 'track';
+  return (
+    <div className="tl-gap" style={{ left: pct(gap.range[0], dur), width: pct(gap.range[1] - gap.range[0], dur) }}>
+      {gap.all && <button type="button" className="tl-gap__close" title="Close the gap on every track: everything after it moves up (Delete)" onPointerDown={(e) => e.stopPropagation()} onClick={() => onCloseGap()}>Close gap</button>}
+      {gap.own && <button type="button" className="tl-gap__close" data-quiet={gap.all || undefined} title={`Close it on this ${what} only: its clips after it move up, with their linked takes; the other tracks stay (Shift-Delete)`} onPointerDown={(e) => e.stopPropagation()} onClick={() => onCloseGap(true)}>{gap.all ? `This ${what}` : `Close on this ${what}`}</button>}
+    </div>
+  );
+}
+
 // A group's folder row: open, a faint bar over the stretch its tracks cover; folded, their blocks in its one lane (a box
 // dragged over them still picks them).
-const GroupRow = memo(function GroupRow({ name, members, open, dur, off, sel, over, picked, onOpen, onToggle, onMute, onRename, onUngroup, onLift }) {
+const GroupRow = memo(function GroupRow({ name, members, open, dur, off, sel, over, picked, gap, onCloseGap, onOpen, onToggle, onMute, onRename, onUngroup, onLift }) {
   const [naming, setNaming] = useState(false);
   const pics = members.filter((tr) => tr.clips.some((c) => c.type !== 'audio')), sounds = members.filter((tr) => tr.clips.some(canSound));
   const hidden = pics.length > 0 && pics.every((tr) => off.has(tr.name));
@@ -180,7 +188,7 @@ const GroupRow = memo(function GroupRow({ name, members, open, dur, off, sel, ov
   const blocks = members.flatMap((tr) => tr.clips.flatMap((c) => (c.lines ? c.lines.map((l, i) => [c, i, l.at, l.end, l.text]) : [[c, null, c.at, c.end, labelOf(c)]])));
   const from = Math.min(...blocks.map((b) => b[2])), to = Math.max(...blocks.map((b) => b[3]));
   return (
-    <div className="tl-track tl-track--group" data-row={members[0].name} data-open={open || undefined} data-picked={picked || undefined} data-over={over}>
+    <div className="tl-track tl-track--group" data-group={name} data-row={members[0].name} data-open={open || undefined} data-picked={picked || undefined} data-over={over}>
       <div className="tl-name" title={`${name} · click to pick its tracks, drag to move the group, double-click to rename`} onPointerDown={(e) => onLift(e, name, true)}>
         <button type="button" className="tl-toggle tl-fold" aria-expanded={open} aria-label={open ? `Fold ${name}` : `Open ${name}`} onClick={() => onOpen(name)}><IcRight /></button>
         {pics.length > 0 && <button type="button" className="tl-toggle" aria-pressed={!hidden} title={`${hidden ? 'Show' : 'Hide'} ${name} (preview only)`} onClick={() => pics.forEach((tr) => off.has(tr.name) === hidden && onToggle(tr.name))}>{hidden ? <IcEyeOff /> : <IcEye />}</button>}
@@ -198,6 +206,7 @@ const GroupRow = memo(function GroupRow({ name, members, open, dur, off, sel, ov
           : blocks.map(([c, li, at, end, text]) => (
             <div key={`${c.id}-${li}`} className="tl-clip tl-clip--mini" data-type={c.type} data-key={`${c.id}:${li ?? ''}`} aria-selected={sel.split('|').includes(`${c.id}:${li ?? ''}`) || undefined} style={{ left: pct(at, dur), width: pct(end - at, dur) }}><span className="tl-label">{text}</span></div>
           ))}
+        {gap && <GapBand gap={gap} dur={dur} onCloseGap={onCloseGap} />}
       </div>
     </div>
   );
@@ -212,11 +221,14 @@ const GroupRow = memo(function GroupRow({ name, members, open, dur, off, sel, ov
 // stretch gives; onRetime(clip, li, mode, d, to, stretch) when it is let go
 // (to: the track a clip was dragged onto, by name; '' the ruler's row, for a new top track).
 // onMoveStretch(clip, t): a talking clip's stretch of the edit moved to the cut at t. onCopy(clip, by, track): Option-drag's
-// copy, moved by `by` s (onto that track when another one).
-// onOrder(name, before): a track dragged by its name to just above the track `before` (null: the bottom).
+// copy, moved by `by` s (onto that track when another one). onDragMany(ids) → limit(by) (the shift that keeps them all
+// clear) or null when they can't move together; onMoveMany(ids, by, copy) moves (or copies) several picked clips.
+// onOrder(name, before): a track dragged by its name to just above the track `before` (null: the bottom); onJoin(name,
+// group): dropped on a group's row, into that group.
 // gap: the picked empty stretch, { track (name), range }; onGap(track, t) reports a click on an empty spot (null track:
-// none); onCloseGap closes the picked one.
-export default function Timeline({ doc, t, playing, comments, nums, lib, lit, range, picking, onRange, onSeek, onPick, onHover, off, onToggle, onMute, sel, onSelect, onSelectMany, gap, onGap, onCloseGap, onGroup, onUngroup, onRenameGroup, onOrderGroup, onMoveStretch, onCopy, onInspect, onDrag, onRetime, onOrder, onRemove, onRename, onSkim, url, children }) {
+// none); onCloseGap(only) closes the picked one, on every track (gap.all: it is clear on all of them) or that one only.
+// A gap is a track's ({ track }) or a group row's ({ group }), as onGap reports it.
+export default function Timeline({ doc, t, playing, comments, nums, lib, lit, range, picking, onRange, onSeek, onPick, onHover, off, onToggle, onMute, sel, onSelect, onSelectMany, gap, onGap, onCloseGap, onGroup, onUngroup, onRenameGroup, onOrderGroup, onMoveStretch, onJoin, onCopy, onDragMany, onMoveMany, onInspect, onDrag, onRetime, onOrder, onRemove, onRename, onSkim, url, children }) {
   const dur = doc.duration || 1;
   const edges = useMemo(() => edgesOf(doc), [doc]);
   const pick = useRef(null); // the dragged stretch's fixed end
@@ -301,9 +313,12 @@ export default function Timeline({ doc, t, playing, comments, nums, lib, lit, ra
     setPicks([]);
     const add = e.shiftKey || e.metaKey; // with Shift or ⌘: one more picked (or one fewer), nothing dragged
     const clicked = { rect: e.currentTarget.getBoundingClientRect(), x: e.clientX, side: 'above' }; // where its settings open
+    const mode = next ? 'roll' : edgeAt(e) || 'move', x0 = e.clientX, y0 = e.clientY, lane = e.currentTarget.parentElement.getBoundingClientRect();
+    // One of several picked clips, grabbed by its middle: the drag moves them all (a click picks it alone).
+    const keys = sel.split('|').filter((k) => k.endsWith(':')), many = !add && mode === 'move' && li == null && keys.length > 1 && keys.includes(`${c.id}:`) && onDragMany(keys.map((k) => k.slice(0, -1)));
+    if (many) return grabMany(e, c, keys.map((k) => k.slice(0, -1)), many, clicked, lane);
     onSelect(c, li, add);
     if (add) return onInspect(clicked);
-    const mode = next ? 'roll' : edgeAt(e) || 'move', x0 = e.clientX, y0 = e.clientY, lane = e.currentTarget.parentElement.getBoundingClientRect();
     const b = li == null ? c : c.lines[li], limit = onDrag(c, li), tol = (SNAP / lane.width) * dur;
     const stops = [t, ...edges.filter((s) => s !== b.at && s !== b.end)];
     const home = e.currentTarget.closest('.tl-track');
@@ -355,6 +370,31 @@ export default function Timeline({ doc, t, playing, comments, nums, lib, lit, ra
     window.addEventListener('pointermove', onMove);
     window.addEventListener('pointerup', onUp);
   };
+  // Several picked clips dragged by one of them (c): all move by the same time, each on its own track, snapping by c's
+  // edges and nudged clear of the other clips on their tracks (limit); Option copies them instead.
+  const grabMany = (e, c, ids, limit, clicked, lane) => {
+    const x0 = e.clientX, tol = (SNAP / lane.width) * dur, set = new Set(ids);
+    const stops = [t, 0, ...doc.tracks.flatMap((tr) => tr.clips.filter((x) => !set.has(x.id) && !x.lines).flatMap((x) => [x.at, x.end]))];
+    let d = 0, moved = false, copy = false;
+    const onMove = (ev) => {
+      if (!moved && Math.abs(ev.clientX - x0) < 3) return;
+      moved = true;
+      copy = ev.altKey;
+      d = ((ev.clientX - x0) / lane.width) * dur;
+      let best = tol;
+      for (const edge of [c.at, c.end]) for (const s of stops) if (Math.abs(s - edge - d) < best) { best = Math.abs(s - edge - d); d = s - edge; }
+      if (!copy) d = limit(d);
+      setDrag({ many: set, d, copy });
+    };
+    const onUp = () => {
+      window.removeEventListener('pointermove', onMove); window.removeEventListener('pointerup', onUp);
+      setDrag(null);
+      if (!moved) { onSelect(c, null, false); return onInspect(clicked); }
+      if (Math.abs(d) > 1e-3) onMoveMany(ids, d, copy);
+    };
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+  };
   // Skimming: with no button held and nothing playing, the pointer over the lanes shows that moment in the preview
   // (onSkim(time); null when it leaves) under a faint line; the playhead stays where it is.
   const [skim, setSkim] = useState(null);
@@ -367,28 +407,35 @@ export default function Timeline({ doc, t, playing, comments, nums, lib, lit, ra
   // Dragging a track by its name reorders the tracks: a line marks where it will land.
   const [order, setOrder] = useState(null); // { name, before (the track it lands above; null: the bottom), group }
   const [picks, setPicks] = useState([]); // the picked tracks' names
-  const [closed, setClosed] = useStored('ad-production-kit-studio:folded-groups', []); // groups folded into their row
-  const fold = useLatest((g) => setClosed((c) => (c.includes(g) ? c.filter((x) => x !== g) : [...c, g])));
+  const [opened, setOpened] = useStored('ad-production-kit-studio:open-groups', []); // groups opened (they start folded into their row)
+  const fold = useLatest((g) => setOpened((o) => (o.includes(g) ? o.filter((x) => x !== g) : [...o, g])));
   const lift = useLatest((e, name, group) => {
     if (e.button !== 0 || e.target.closest('button, input')) return;
     e.preventDefault();
     const y0 = e.clientY;
-    let before, moved = false;
+    let before, into, moved = false;
     const onMove = (ev) => {
       if (!moved && Math.abs(ev.clientY - y0) < 4) return;
       moved = true;
       const row = [...scroller.current.querySelectorAll('.tl-track[data-row]')].find((r) => { const b = r.getBoundingClientRect(); return ev.clientY < b.top + b.height / 2; });
       before = row ? row.dataset.row : null;
-      setOrder({ name, before, group });
+      // a track over a group's row (folded or open) goes into that group, under its tracks
+      into = !group && document.elementFromPoint(ev.clientX, ev.clientY)?.closest('.tl-track--group')?.dataset.group;
+      if (into && doc.tracks.find((tr) => tr.name === name)?.group === into) into = null;
+      setOrder({ name, before, group, into });
     };
     const onUp = () => {
       window.removeEventListener('pointermove', onMove); window.removeEventListener('pointerup', onUp);
       setOrder(null);
-      if (!moved) { // a click picks the track (a group: its tracks)
+      if (!moved) { // a click picks the track (a group: its tracks), and every clip on the picked tracks
         const names = group ? doc.tracks.filter((tr) => tr.group === name).map((tr) => tr.name) : [name], add = e.shiftKey || e.metaKey;
-        return setPicks((p) => { const next = !add ? names : names.every((n) => p.includes(n)) ? p.filter((n) => !names.includes(n)) : [...p, ...names]; return shownTracks.map((tr) => tr.name).filter((n) => next.includes(n)); });
+        const next = !add ? names : names.every((n) => picks.includes(n)) ? picks.filter((n) => !names.includes(n)) : [...picks, ...names];
+        const on = shownTracks.map((tr) => tr.name).filter((n) => next.includes(n));
+        setPicks(on);
+        return onSelectMany(doc.tracks.filter((tr) => on.includes(tr.name)).flatMap((tr) => tr.clips.map((c) => ({ c, li: null }))));
       }
-      if (group) onOrderGroup(name, before);
+      if (into) onJoin(name, into);
+      else if (group) onOrderGroup(name, before);
       else if (before !== name) onOrder(name, before);
     };
     window.addEventListener('pointermove', onMove);
@@ -401,7 +448,7 @@ export default function Timeline({ doc, t, playing, comments, nums, lib, lit, ra
   shownTracks.forEach((tr, k) => {
     const g = tr.group, first = g && shownTracks[k - 1]?.group !== g;
     if (first) rows.push({ group: g, row: tr.name, members: shownTracks.filter((x) => x.group === g) });
-    if (!g || !closed.includes(g)) rows.push({ track: tr, i: doc.tracks.indexOf(tr), row: tr.name, under: first });
+    if (!g || opened.includes(g)) rows.push({ track: tr, i: doc.tracks.indexOf(tr), row: tr.name, under: first });
   });
 
   // A drag from an empty spot of the lanes draws a box and picks every block it touches (with Shift or ⌘, on top of the
@@ -411,12 +458,26 @@ export default function Timeline({ doc, t, playing, comments, nums, lib, lit, ra
     if (e.button !== 0 || !e.target.matches('.tl-lane:not(.tl-scrub)')) return;
     setPicks([]);
     const area = e.currentTarget, r0 = area.getBoundingClientRect(), x0 = e.clientX - r0.left, y0 = e.clientY - r0.top, at = skim;
-    const lr = e.target.getBoundingClientRect(), track = e.target.closest('.tl-track')?.dataset.track, tAt = ((e.clientX - lr.left) / lr.width) * dur;
+    const lr = e.target.getBoundingClientRect(), rowEl = e.target.closest('.tl-track'), track = rowEl?.dataset.group ? { group: rowEl.dataset.group } : rowEl?.dataset.track != null ? { track: rowEl.dataset.track } : null, tAt = ((e.clientX - lr.left) / lr.width) * dur;
     const base = e.shiftKey || e.metaKey ? sel.split('|').filter(Boolean) : [];
     const byId = new Map(doc.tracks.flatMap((tr) => tr.clips.map((c) => [c.id, c])));
     const parse = (k) => { const i = k.lastIndexOf(':'), li = k.slice(i + 1); return { c: byId.get(k.slice(0, i)), li: li === '' ? null : Number(li) }; };
     let moved = false, got = 0, last = null; // how many it picks, and where it was let go (screen)
+    // Held near an edge of the timeline, it scrolls that way and the box keeps growing.
+    let raf = 0, at0 = null;
+    const roll = () => {
+      raf = 0;
+      const el = scroller.current, r = el.getBoundingClientRect(), { name } = view(), { clientX: x, clientY: y } = at0;
+      const dx = x < r.left + name + 24 ? -1 : x > r.right - 24 ? 1 : 0, dy = y < r.top + 34 + 16 ? -1 : y > r.bottom - 16 ? 1 : 0;
+      const [sx, sy] = [el.scrollLeft, el.scrollTop];
+      el.scrollLeft += dx * 14;
+      el.scrollTop += dy * 10;
+      if (el.scrollLeft === sx && el.scrollTop === sy) return;
+      onMove(at0);
+      raf ||= requestAnimationFrame(roll);
+    };
     const onMove = (ev) => {
+      at0 = ev;
       const r = area.getBoundingClientRect(), x = ev.clientX - r.left, y = ev.clientY - r.top;
       if (!moved && Math.hypot(x - x0, y - y0) < 4) return;
       moved = true;
@@ -430,8 +491,11 @@ export default function Timeline({ doc, t, playing, comments, nums, lib, lit, ra
       got = list.length;
       last = { rect: { left: r.left + b.left, right: r.left + b.right, top: r.top + b.top, bottom: r.top + b.bottom, width: b.right - b.left, height: b.bottom - b.top }, x: ev.clientX, side: 'above' };
       onSelectMany(list);
+      raf ||= requestAnimationFrame(roll);
     };
     const onUp = () => {
+      cancelAnimationFrame(raf);
+      raf = -1; // no more rolling
       window.removeEventListener('pointermove', onMove);
       window.removeEventListener('pointerup', onUp);
       setBox(null);
@@ -491,10 +555,10 @@ export default function Timeline({ doc, t, playing, comments, nums, lib, lit, ra
         </div>
       </div>
       {rows.map((r, i) => {
-        const over = !order ? undefined : order.before === r.row && !r.under ? 'top' : order.before == null && i === rows.length - 1 ? 'bottom' : undefined;
-        if (r.group) return <GroupRow key={`g:${r.group}`} name={r.group} members={r.members} open={!closed.includes(r.group)} dur={dur} off={off} sel={sel} over={over} picked={r.members.every((m) => picks.includes(m.name))} onOpen={fold} onToggle={onToggle} onMute={mute} onRename={renameGroup} onUngroup={ungroup} onLift={lift} />;
-        const tr = r.track, has = (x) => (x && tr.clips.some((c) => c.id === x.id) ? x : null);
-        return <Track key={r.i} tr={tr} dur={dur} hide={off.has(tr.name)} onToggle={onToggle} onMute={mute} onRemove={remove} onRename={rename} onGrab={onGrab} sel={sel.split('|').filter((k) => tr.clips.some((c) => k.startsWith(`${c.id}:`))).join('|')} drag={has(drag)} ghost={drag?.to === tr.name ? drag.ghost : null} gap={gap?.track === tr.name ? gap.range : null} onCloseGap={closeGap} onLift={lift} over={over} member={!!tr.group} picked={picks.includes(tr.name)} onGroup={picks.length > 1 && picks[0] === tr.name && !picks.every((n) => tr.group && doc.tracks.find((x) => x.name === n)?.group === tr.group) ? regroup : undefined} url={url} lib={lib} />;
+        const over = !order ? undefined : order.into ? (r.group === order.into ? 'into' : undefined) : order.before === r.row && !r.under ? 'top' : order.before == null && i === rows.length - 1 ? 'bottom' : undefined;
+        if (r.group) return <GroupRow key={`g:${r.group}`} name={r.group} members={r.members} open={opened.includes(r.group)} dur={dur} off={off} sel={sel} over={over} picked={r.members.every((m) => picks.includes(m.name))} gap={gap?.group === r.group ? gap : null} onCloseGap={closeGap} onOpen={fold} onToggle={onToggle} onMute={mute} onRename={renameGroup} onUngroup={ungroup} onLift={lift} />;
+        const tr = r.track, has = (x) => (x && tr.clips.some((c) => (x.many ? x.many.has(c.id) : c.id === x.id)) ? x : null);
+        return <Track key={r.i} tr={tr} dur={dur} hide={off.has(tr.name)} onToggle={onToggle} onMute={mute} onRemove={remove} onRename={rename} onGrab={onGrab} sel={sel.split('|').filter((k) => tr.clips.some((c) => k.startsWith(`${c.id}:`))).join('|')} drag={has(drag)} ghost={drag?.to === tr.name ? drag.ghost : null} gap={!gap?.group && gap?.track === tr.name ? gap : null} onCloseGap={closeGap} onLift={lift} over={over} member={!!tr.group} picked={picks.includes(tr.name)} onGroup={picks.length > 1 && picks[0] === tr.name && !picks.every((n) => tr.group && doc.tracks.find((x) => x.name === n)?.group === tr.group) ? regroup : undefined} url={url} lib={lib} />;
       })}
       <div className="tl-play">{marks}</div>
       {box && <div className="tl-box" style={{ left: box.left, top: box.top, width: box.right - box.left, height: box.bottom - box.top }} />}

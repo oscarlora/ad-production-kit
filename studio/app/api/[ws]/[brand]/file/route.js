@@ -1,6 +1,6 @@
 // Serves a brand file by brand-relative path (?p=…); paths outside the brand dir and the shared library 403.
 // A brand file missing here (light sync, sync-brand --free) redirects to a presigned R2 URL when the workspace has a
-// bucket; a video asked with &w, &tempo or &sound plays from its preview copy instead, here or fetched from the bucket.
+// bucket (a text file is passed through instead); a video asked with &w, &tempo or &sound plays from its preview copy instead, here or fetched from the bucket.
 // &w=<px> serves an image fit within px instead, or a light preview copy of a video that wide (for Studio's
 // editor; exports read the original): made once per file version; a video's in a .previews folder beside it, which syncs.
 // &tempo=<rate> serves its sound at that speed, pitch kept, and &sound=1 its sound alone (tools/lib/stretch.mjs, as the
@@ -21,6 +21,7 @@ const once = (key, fn) => {
 };
 let videoQueue = Promise.resolve();
 const queued = (fn) => (videoQueue = videoQueue.catch(() => {}).then(fn));
+const TEXT = { json: 'application/json', md: 'text/markdown; charset=utf-8', txt: 'text/plain; charset=utf-8', csv: 'text/csv; charset=utf-8' };
 const pxOf = (w) => Math.min(2048, Math.max(64, Math.round(w)));
 
 // The fitted copy's path, or the original when it isn't an image or video or can't be resized.
@@ -70,6 +71,10 @@ export const GET = brandRoute(async (req, ctx) => {
       const { typeOf, PREVIEW_PX } = await catalogLib();
       const copy = (w || rate) && typeOf(abs) === 'video' && await remotePreview(r2, key, abs, w || PREVIEW_PX);
       if (copy) return fileResponse(req, rate ? await stretched(copy, rate) : copy);
+      if (TEXT[abs.split('.').pop().toLowerCase()]) { // read by the page, which can't follow a redirect to the bucket (CORS): passed through
+        const buf = await r2.get(key);
+        return buf ? new Response(buf, { headers: { 'content-type': TEXT[abs.split('.').pop().toLowerCase()], 'cache-control': 'no-store' } }) : jsonRes({ error: 'not found' }, 404);
+      }
       return Response.redirect(r2.presignGet(key, 3600), 302);
     }
     const { sdrSource } = await hdrLib();

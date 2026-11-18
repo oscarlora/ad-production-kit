@@ -508,7 +508,8 @@ export function drawFrame(ctx, doc, t, frames, env) {
     else if (c.type === 'captions') drawCaptions(x, c, t, env);
     else if (c.type === 'rect') drawRect(x, c, t, env);
     else if (c.type === 'hide') drawHide(x, c, t, env);
-    else if (c.type === 'custom') env.fx?.layers?.[c.draw]?.(x, c, t, env);
+    // A layer draws in frame coordinates; placed like any clip, so its transforms apply and the preview can pick it.
+    else if (c.type === 'custom') place(x, c, t, env, (b) => { x.translate(-b.x, -b.y); env.fx?.layers?.[c.draw]?.(x, c, t, env); return [b.x - b.w / 2, b.y - b.h / 2, b.w, b.h]; });
   };
   for (let i = doc.tracks.length - 1; i >= 0; i--) {
     const tr = doc.tracks[i];

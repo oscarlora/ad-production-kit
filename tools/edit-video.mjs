@@ -34,7 +34,8 @@ const HELP = `edit-video.mjs — an ad's edit document (outputs/<ad>/edit.json)
                                                   up to --max-rate and trimmed). --sfx also writes the
                                                   shots' own sound, cut the same way, as one WAV
   cut      <edit.json> --from s --to s            remove that stretch of time from every track: a video or sound
-                                                  spanning it split, other clips trimmed, everything after it
+                                                  spanning it split (silent B-roll and a music bed play on through,
+                                                  losing their tail), other clips trimmed, everything after it
                                                   (clips, captions, keyframes) moves up. Studio's Close gap runs it
   move     <edit.json> --from s --to s --at s     move that stretch, every track's layers over it, to the cut at
                                                   --at (outside it); what lay between closes up, a sound bed stays.

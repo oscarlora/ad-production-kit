@@ -1,6 +1,6 @@
 // Studio's manual edits to a raw edit document, each in place. ref: a clip [track, clip] or a caption line
 // [track, clip, line] (indices in the file). Times are on the document's clock; every clip has its end written in.
-import { clipType, cutDoc, endOf, isBed, mapTimes, r3 } from './doc.js';
+import { clipType, cutDoc, endOf, isBed, mapTimes, r3, silent } from './doc.js';
 
 export const MIN = 0.1; // the shortest a clip or line gets (s)
 const same = (a, b) => Math.abs(a - b) < 1e-3;
@@ -142,16 +142,33 @@ export function remove(doc, ref) {
   for (const tr of doc.tracks) tr.clips = (tr.clips || []).filter((c) => !g.has(c));
 }
 
-// The empty stretch around time t on track ti, to close with cutDoc: from the block before it (or 0) to the next one,
-// and only where no video or sound plays on another track (a sound bed aside). null on a block, past the last one, or
-// under a frame long.
-export function gapAt(doc, ti, t) {
-  const spans = (doc.tracks[ti]?.clips || []).flatMap((c) => c.lines || [c]).map((b) => [b.at ?? 0, b.end ?? endOf(b) ?? Infinity]);
-  doc.tracks.forEach((tr, i) => { if (i !== ti) for (const c of tr.clips || []) if (timed(c) && !isBed(c)) spans.push([c.at ?? 0, endOf(c) ?? Infinity]); });
-  if (spans.some(([a, e]) => t >= a - 1e-3 && t < e - 1e-3)) return null;
-  const a = Math.max(0, ...spans.map(([, e]) => e).filter((e) => e <= t + 1e-3)), next = spans.map(([s]) => s).filter((s) => s > t);
+// The empty stretch around time t on track ti (or tracks: a group's), to close with cutDoc: from what ends before it to
+// what starts after it, where nothing is heard on another track (a sound bed and silent picture, such as muted
+// B-roll, aside: the cut trims them); with nothing after it on these tracks, anything starting later ends it. only:
+// on these tracks alone (from their block before it, else what is heard before it elsewhere). null on a block, with
+// nothing after it, or under a frame long.
+export function gapAt(doc, ti, t, only) {
+  const tis = [ti].flat(), at = (x) => x.at ?? 0, end = (x) => x.end ?? endOf(x) ?? Infinity;
+  const heard = (tr, c) => timed(c) && !isBed(c) && !silent(tr, c);
+  const own = tis.flatMap((i) => (doc.tracks[i]?.clips || []).flatMap((c) => c.lines || [c])).map((x) => [at(x), end(x)]);
+  const elsewhere = doc.tracks.flatMap((tr, i) => (tis.includes(i) ? [] : (tr.clips || []).filter((c) => heard(tr, c)).map((c) => [at(c), end(c)])));
+  const spans = only ? own : [...own, ...elsewhere];
+  if (spans.some(([s, e]) => t >= s - 1e-3 && t < e - 1e-3)) return null;
+  const ends = (l) => l.map(([, e]) => e).filter((e) => e <= t + 1e-3);
+  const a = Math.max(0, ...(only && !ends(own).length ? ends(elsewhere) : ends(spans)));
+  let next = spans.map(([s]) => s).filter((s) => s > t);
+  if (!next.length && !only) next = doc.tracks.flatMap((tr) => (tr.clips || []).flatMap((c) => c.lines || [c])).map(at).filter((s) => s > t);
   if (!next.length || Math.min(...next) - a < 1 / (doc.fps || 30)) return null;
   return [r3(a), r3(Math.min(...next))];
+}
+
+// Close the empty stretch a–b on track ti (or tracks: a group's) alone: their clips after it move up, with their
+// links (a take's picture or voice on another track) when those land clear; the other tracks stay.
+export function closeTrackGap(doc, ti, a, b) {
+  const after = [ti].flat().flatMap((i) => doc.tracks[i].clips.filter((c) => !c.lines && (c.at ?? 0) >= b - 1e-3));
+  const links = [...new Set(after.flatMap((c) => group(doc, refOf(doc, c)).slice(1)))].filter((l) => !after.includes(l));
+  shift([...after, ...links], a - b);
+  if (links.length && Math.abs(clear(doc, links, 0)) > 1e-3) shift(links, b - a);
 }
 
 // Delete a clip or caption line and its time from every track: what follows moves up.
@@ -174,20 +191,33 @@ export function duplicate(doc, ref) {
   return [ref[0], ref[1] + 1];
 }
 
-// A copy of a clip (and its link, unless it goes to another track) moved by `by` s, onto the track named `name` when
-// given ('' a new top track), in the free stretch nearest there: Option-drag on the timeline. → the copy's ref.
-export function copyTo(doc, ref, by, name) {
-  const g = name == null ? group(doc, ref) : [clipOf(doc, ref)], copies = [];
-  for (const x of g) {
-    const { transition, ...copy } = structuredClone(x), tr = doc.tracks.find((y) => y.clips?.includes(x));
-    tr.clips.push(copy);
-    copies.push(copy);
-  }
+// Clips with their links (a take's picture and voice), each once.
+const withLinks = (doc, refs) => [...new Set(refs.flatMap((r) => group(doc, r)))];
+// Several clips (refs) moved together by `by` s, each on its own track with its link: the shift nearest `by` that
+// leaves them all clear on their tracks and none before 0 (moveClips applies it). → that shift.
+export const clearShift = (doc, refs, by) => clear(doc, withLinks(doc, refs), by);
+export function moveClips(doc, refs, by) {
+  const g = withLinks(doc, refs), d = clear(doc, g, by);
+  shift(g, d);
+  return d;
+}
+// Copies of clips (and their links) moved by `by` s, each on its own track, in the free stretch nearest there: an
+// Option-drag. → the copies' refs, in the order given.
+export function copyClips(doc, refs, by) {
+  const src = withLinks(doc, refs), of = refs.map((r) => src.indexOf(clipOf(doc, r)));
+  const copies = src.map((x) => { const { transition, ...c } = structuredClone(x); doc.tracks.find((tr) => tr.clips?.includes(x)).clips.push(c); return c; });
   shift(copies, by);
-  const at = refOf(doc, copies[0]);
-  if (name != null) return toTrack(doc, at, name);
   shift(copies, clear(doc, copies, 0));
-  return at;
+  return of.map((i) => refOf(doc, copies[i]));
+}
+// A copy of one clip moved by `by` s, onto the track named `name` when given ('' a new top track; its link stays
+// behind then). → the copy's ref.
+export function copyTo(doc, ref, by, name) {
+  if (name == null) return copyClips(doc, [ref], by)[0];
+  const { transition, ...copy } = structuredClone(clipOf(doc, ref));
+  doc.tracks[ref[0]].clips.push(copy);
+  shift([copy], by);
+  return toTrack(doc, refOf(doc, copy), name);
 }
 const refOf = (doc, c) => { const ti = doc.tracks.findIndex((tr) => tr.clips?.includes(c)); return [ti, doc.tracks[ti].clips.indexOf(c)]; };
 // A new track just above track ti (in its group), named after it. → its index.
@@ -252,6 +282,15 @@ export function orderTrack(doc, name, before) {
   if (prev && prev === next) tr.group = prev;
   else if (g && prev !== g && next !== g) delete tr.group;
   return to !== from || tr.group !== g;
+}
+
+// The track named `name` into `group`, under its tracks. → whether the document changed.
+export function joinGroup(doc, name, group) {
+  const tr = (doc.tracks || []).find((x, i) => named(x, i) === name);
+  if (!tr || tr.group === group || !doc.tracks.some((x) => x.group === group)) return false;
+  doc.tracks.splice(doc.tracks.indexOf(tr), 1);
+  doc.tracks.splice(doc.tracks.findLastIndex((x) => x.group === group) + 1, 0, Object.assign(tr, { group }));
+  return true;
 }
 
 // Groups: a track's `group` names the group it is in (a folder of tracks, as in design apps' layers); a group's tracks

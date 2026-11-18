@@ -16,8 +16,8 @@ node studio/dev.mjs        # from the repo root → http://localhost:4179, or th
                            # --dev while changing Studio's code: hot reload, no rebuild per change
 ```
 
-Run it as a background command and read the address it prints; if Studio is already running it
-prints that address and exits, so it never starts a second one. Then open the address for the user
+Run it as a background command and read the address it prints; if Studio is already running (on any
+port) it prints that address and exits, and one that stopped answering it restarts, so there is never a second one. Then open the address for the user
 in the agent app's in-app browser whenever it has one, bringing the pane up if it's hidden; only
 without one, `open <url>` (`start <url>` on Windows). For an ad, open its own page by ID
 (`/<Workspace>/<Brand>/workflow/<ID>`, which survives a folder rename), not the list. Never wait on a
@@ -44,7 +44,8 @@ beside you: show a page with the `open_page` tool instead of launching anything.
 - **Workflow** — each ad folder's step bar for its format, inferred from the folder's files and the
   record (`studio/lib/server/workflow.js`). Every ad's bar opens with **Concept**: the
   **CONCEPT** section of the ad's .md: only Product; Persona with the awareness stage this ad targets; Angle; Format;
-  Reference (UGC adds Message and For, animation Style and Cast), each a labeled block (`**Persona:** …`). Persona,
+  Reference: the ad or post it's based on, its file in `refs/` embedded under it, left out when there is none (UGC adds
+  Message and For, animation Style and Cast), each a labeled block (`**Persona:** …`). Persona,
   Angle and Format each give the name, then a full description (who she is, what the angle says with its problem and
   product mechanism, how it's delivered) with why it fits this ad folded in, never a separate reason line. Nothing else:
   no idea line, notes or script; the script is its own section (**SCRIPT**: just the table), shown on Script. A brief (any a creator,
@@ -56,11 +57,12 @@ beside you: show a page with the `open_page` tool instead of launching anything.
   - Animation: Concept · Script · Voice · Sheets · Frames · Clips · Edit
   - Slides: Concept · Script · Voices · Storyboard · Sheets · Frames · Clips · Edit
   - Motion: Concept · Script · Sounds · Edit
+  - Text Over B-Roll (and the older B-Roll-Text, Stare-Text, Text-Mashup and Voiceoverless-Mashup): Concept · Script · B-roll (generated clips only) · Music · Edit
   - Song: Concept · Lyrics · Song · Look · Storyboard · Clips · Edit
   - Podcast: Look · Script · Clips · Music · Edit
   - UGC: Profile (only when the ad is for a known creator: `references/profile.md`) · Concept · Script
     · Storyboard · Brief · Footage · Edit
-  - Voiceover: Script · Voice · B-roll · Export
+  - Voiceovered Mashup (and the older Voiceover-Mashup): Script · Voice · B-roll · Export
   - Other video: Script · Voice · Look · Clips · Music · Edit
 
   Animation's Concept shows `storyboard.md`'s CONCEPT section; Script the shot table's #, Line and What we see columns, editable, with word count and a voice button (the shots show as cards from Frames on); Voice each take with a pick button (`voice.json`); Sheets each sheet as a card with its prompt. UGC steps show the brief's sections: Concept its Message, For, Format and Reference lines and the media under them,

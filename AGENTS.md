@@ -83,8 +83,7 @@ To make an ad: settle the ad type (ask if it isn't given), give the ad its ID an
 (`<ID>_<Creator>_New_<Format>` until the concept is picked; naming: **write-prompt**) and its record, title the
 session right then (`<brand initials> ad <ID> – <concept> (<format>)`, e.g. `AC ad 11 – Up to 40% off
 (static)`; `New` until the concept is picked, then retitle; a session that makes more than one ad keeps
-every ID, `AC ad 11 + 12 – …`), start its .md with a **CONCEPT** section (its fields and their reasons: **open-studio**; any reference image saved to `refs/` and
-embedded under Format), and open Studio on its
+every ID, `AC ad 11 + 12 – …`), start its .md with a **CONCEPT** section (its fields and their reasons: **open-studio**), and open Studio on its
 Workflow page without asking (**open-studio**; the user watches each step land there and edits there).
 Then reply with the plan: the steps in order, what you'll ask them, and that they can watch it in Studio. Then follow its workflow:
 
@@ -94,6 +93,7 @@ Then reply with the plan: the steps in order, what you'll ask them, and that the
 - **make-ai-animation** — animated video ads, narrated or dialogue
 - **make-ai-slides** — slides video ads, a narrated explainer
 - **make-motion-graphics** — coded motion graphics videos, nothing generated but sounds
+- **make-text-over-broll** — Text Over B-Roll video ads: text cards over B-roll or a stare, no one speaking
 - **replicate-ad** — an ad modeled on a reference the user wants to swipe
 
 Scripts need no workflow: **write-copy**.
@@ -130,8 +130,8 @@ Steps (each owns its procedure and rules):
   request before generating, to sunra.ai (`<WS>_SUNRA_API_KEY`; the same models, but ElevenLabs for
   SFX), then the Vercel AI Gateway (`<WS>_AI_GATEWAY_API_KEY`; never suggest it); `--provider` forces
   one.
-- **Video: render at the tool's default tier, never upscale.** Video runs on Seedance 2.5 only. It
-  drafts at 480p; after approval, and only when the user asks, make the 1080p version of that same take (`generate-video.mjs --upgrade <clip>`, within 7 days),
+- **Video: render at the tool's default tier, never upscale.** Video runs on Seedance 2.5, and on
+  Gemini Omni 1.2 Flash to rework a video (its 720p takes are final). Seedance drafts at 480p; after approval, and only when the user asks, make the 1080p version of that same take (`generate-video.mjs --upgrade <clip>`, within 7 days),
   or a fresh 720p take. Before choosing, tell them the difference in plain words: 720p usually does
   the job at well under half the price but is a new take, so it can come out slightly different;
   1080p keeps the approved take exactly. Never enlarge or upscale a take, or use it as a reference.
@@ -152,7 +152,8 @@ Steps (each owns its procedure and rules):
 - **Use what the user supplies** (clips, images, references) as given; never set one aside as too graphic or
   off-brand on your own judgment. A reference they give for an ad goes in its `refs/` and into the Swipe
   (`node tools/catalog-media.mjs --brand <brand dir> --source <file or link> --swipe`).
-- **Approved generated material goes into the media library** (**catalog-media**, `--generated`): clips, stills and sounds to build ads from. Never finished ads (they live in `outputs/` and the Board), unapproved takes, intermediates or trimmed copies: analysis costs money per file.
+- **Approved generated material goes into the media library** (**catalog-media**, `--generated`): clips, stills and sounds to build ads from,
+  the moment the user approves each, without being asked; when an ad is approved, check that every generated file it uses is there. Never finished ads (they live in `outputs/` and the Board), unapproved takes, intermediates or trimmed copies: analysis costs money per file.
 - **Speed:** only when the user asks how to get changes faster, suggest leaving all their comments and
   asking for one batch, and, in Claude Code, fast mode (`/fast`).
 - **Sub-agents only for long work** — a large ingestion, a batch, a long video revision — never for

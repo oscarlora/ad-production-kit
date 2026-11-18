@@ -282,6 +282,12 @@ const FAMILIES = {
     { key: 'sounds', label: 'Sounds', files: any(under('sfx', 'audio'), under('music', 'audio')) },
     { key: 'edit', label: 'Edit', files: EXPORTED },
   ],
+  overlay: [ // make-text-over-broll: text cards over B-roll, no one speaking
+    { key: 'script', label: 'Script', ...SCRIPT_TABLE, whole: true },
+    { key: 'broll', label: 'B-roll', optional: true, files: under('clips', 'video', 'image') },
+    { key: 'music', label: 'Music', optional: true, files: under('music', 'audio') },
+    { key: 'edit', label: 'Edit', files: EXPORTED },
+  ],
   video: [ // other generated video (explainer)
     { key: 'script', label: 'Script', ...SCRIPT_TABLE, whole: true, files: any((f) => f.rel === 'script.md', under('voice', 'txt')) },
     { key: 'voice', label: 'Voice', optional: true, files: under('voice', 'audio') },
@@ -303,6 +309,7 @@ function familyOf(format) {
   if (/song/.test(f)) return 'song';
   if (/podcast/.test(f)) return 'podcast';
   if (/static|image|screenshot|carousel/.test(f)) return 'image';
+  if (/text-over|b-roll-text|stare-text|text-mashup|voiceoverless/.test(f)) return 'overlay'; // all but the first: older names for Text-Over-B-Roll
   if (/voiceover|audio/.test(f)) return 'voice';
   if (/ugc|creator|whitelister/.test(f)) return 'ugc';
   if (/text|handwritten/.test(f)) return 'creator';

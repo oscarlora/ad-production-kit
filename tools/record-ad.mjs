@@ -45,7 +45,9 @@ function hook(r) {
   const dir = folders.find((n) => n.startsWith(`${r.id}_`));
   const mds = dir ? readdirSync(join(outputs, dir)).filter((n) => /\.md$/i.test(n) && !['analysis.md', 'meta.md'].includes(n)).map((n) => join(outputs, dir, n)) : [];
   const brief = mds.sort((a, b) => statSync(b).mtimeMs - statSync(a).mtimeMs)[0];
-  return brief && /^\|\s*\**Hook\s*1?\**\s*\|([^|]*)\|/im.exec(readFileSync(brief, 'utf8'))?.[1].trim();
+  // Rows with an empty first cell continue the hook (one row per visual).
+  const m = brief && /^\|\s*\**Hook\s*1?\**\s*\|([^|]*)\|.*((?:\n\|\s*\|[^|\n]*\|.*)*)/im.exec(readFileSync(brief, 'utf8'));
+  return m && [m[1], ...m[2].split('\n').slice(1).map((l) => l.split('|')[2])].map((s) => s.trim()).join(' ');
 }
 // meta.md (**Headline** then **Primary text**, each a bold label over its text) → the record's meta.
 for (const r of recs) {

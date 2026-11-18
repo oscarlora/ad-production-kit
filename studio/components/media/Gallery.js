@@ -7,7 +7,7 @@ import { clock } from '../../lib/client/format.js';
 import { masonry, useBrandData, useColumns } from '../../lib/client/hooks.js';
 import { BarSelect, Bars, LoadError, SORTS } from '../BrandPage.js';
 import { IcCopy, IcDl, IcFile, IcFolder, IcFrame, IcFull, IcLink, IcSpark, IcUser } from '../icons.js';
-import { spriteCell } from '../Player.js';
+import Thumb from '../Thumb.js';
 import Wave from '../Wave.js';
 import MediaViewer from './MediaViewer.js';
 
@@ -41,7 +41,6 @@ function matches(r, filters) {
 function Card({ ws, brand, rec, selected, onToggleSel, onOpen, actions, label }) {
   const t = rec.file?.type;
   const sprites = t === 'video' && rec.sprites && { ...rec.sprites, url: mediaUrl(ws, brand, rec.sprites.sheet) };
-  const [x, setX] = useState(0); // the pointer across the card, 0–1, picks the scrub frame
   const pills = [
     ['Open full screen', IcFull, onOpen],
     ['Use as reference', IcLink, () => actions.copyRef([rec.id])],
@@ -53,12 +52,10 @@ function Card({ ws, brand, rec, selected, onToggleSel, onOpen, actions, label })
     <div className={`media-frame g-card${selected ? ' sel' : ''}`} style={{ aspectRatio: ratioOf(rec) }}>
       <button
         type="button" className="g-card__open" aria-label={`Open ${rec.file?.name || rec.id}`} onClick={onOpen}
-        onPointerMove={sprites ? (e) => { const r = e.currentTarget.getBoundingClientRect(); setX(Math.min(0.999, Math.max(0, (e.clientX - r.left) / r.width))); } : undefined}
       >
         {t === 'audio'
           ? <Wave src={mediaUrl(ws, brand, rec.file.name)} peaks={mediaUrl(ws, brand, `_catalog/peaks/${rec.id}.json`)} />
-          : <img loading="lazy" src={mediaUrl(ws, brand, `_catalog/thumbs/${rec.id}.jpg`)} alt="" />}
-        {sprites && <span className="g-card__scrub" style={spriteCell(sprites, x * (rec.file.duration || 0), rec.file.duration || 0)} />}
+          : <Thumb src={mediaUrl(ws, brand, `_catalog/thumbs/${rec.id}.jpg`)} sprites={sprites} dur={rec.file.duration || 0} ratio={ratioOf(rec)} />}
         <span className="g-card__meta">
           <span className="nm">{label ?? rec.file?.name ?? ''}</span>
           {rec.file?.duration != null && <span className="dur">{clock(rec.file.duration)}</span>}

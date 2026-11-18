@@ -105,15 +105,18 @@ const rowLabel = (r) => (r[0] || '').replace(/\*/g, '').trim();
 function spoken(rows, hookAt) {
   const col = rows[0].findIndex((h) => /^line$/i.test(h.replace(/\*/g, '').trim()));
   if (col < 0) return null;
-  const body = rows.map((r, i) => ({ r, i })).slice(1).filter((x) => !isRule(x.r));
-  const isHook = (x) => /^hook/i.test(rowLabel(x.r));
-  const hooks = body.filter(isHook);
-  const said = [hooks[hookAt] || hooks[0], ...body.filter((x) => !isHook(x))].filter(Boolean)
-    .map((x) => ({ i: x.i, text: cellText(x.r[col]).replace(/[*_`]/g, '').replace(/\s+/g, ' ').trim() })).filter((x) => x.text);
-  const lines = said.map((x) => x.text), words = lines.flatMap((l) => l.split(' ')).filter((w) => /[\p{L}\p{N}]/u.test(w)).length;
+  // A row with no label continues the line above it (one row per visual).
+  let owner = '';
+  const body = rows.map((r, i) => ({ r, i })).slice(1).filter((x) => !isRule(x.r)).map((x) => ({ ...x, owner: (owner = rowLabel(x.r) || owner) }));
+  const isHook = (x) => /^hook/i.test(x.owner);
+  const hooks = [...new Set(body.filter(isHook).map((x) => x.owner))];
+  const hook = hooks[hookAt] || hooks[0];
+  const said = body.filter((x) => !isHook(x) || x.owner === hook)
+    .map((x) => ({ i: x.i, owner: x.owner, text: cellText(x.r[col]).replace(/[*_`]/g, '').replace(/\s+/g, ' ').trim() })).filter((x) => x.text);
+  const lines = said.reduce((ls, x, k) => (k && said[k - 1].owner === x.owner ? (ls[ls.length - 1] += ` ${x.text}`) : ls.push(x.text), ls), []), words = lines.flatMap((l) => l.split(' ')).filter((w) => /[\p{L}\p{N}]/u.test(w)).length;
   const s = Math.round(words / PACE);
   // cells: [row, column] of each line voiced, in order
-  return { words, lines, cells: said.map((x) => [x.i, col]), time: s < 60 ? `${s} s` : `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`, hooks: hooks.map((x) => rowLabel(x.r)) };
+  return { words, lines, cells: said.map((x) => [x.i, col]), time: s < 60 ? `${s} s` : `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`, hooks };
 }
 
 // Karaoke: the voiced words in the script's cells as shown, in order ([{ el, word, from, to }], character offsets in
@@ -158,25 +161,12 @@ function Pick({ value, options, onChange, label }) {
 
 // A numbered row label ("**Body 1**", "Hook 2"): [whole, marks, name, number].
 const NUMBERED = /^(\**)(.*?\S)\s+(\d+)\1$/;
-// A new row under lines[r]: when its label is numbered, the new row takes the next number and that name's later rows
-// move up one. Returns the label it took, or ''.
-function insertRow(lines, r, row) {
-  const m = NUMBERED.exec(tableCells(lines[r] || '')[0] || '');
-  lines.splice(r + 1, 0, row);
-  if (!m) return '';
-  const [, marks, name, k] = m;
-  const label = (n) => `${marks}${name} ${n}${marks}`;
-  for (let i = r + 2; i < lines.length; i++) {
-    const x = NUMBERED.exec(tableCells(lines[i])[0] || '');
-    if (x && x[2] === name && +x[3] > +k) lines[i] = setCell(lines[i], 0, 0, label(+x[3] + 1));
-  }
-  lines[r + 1] = setCell(lines[r + 1], 0, 0, label(+k + 1));
-  return `${name} ${+k + 1}`;
-}
-// Removes lines[r]; when its label is numbered, that name's later rows move down one. Returns the label it had, or ''.
+// Removes lines[r]; a row continuing it takes its label, else when the label is numbered, that name's later rows move
+// down one. Returns the label it had when that renumbered, or ''.
 function removeRow(lines, r) {
-  const m = NUMBERED.exec(tableCells(lines[r] || '')[0] || '');
+  const label = tableCells(lines[r] || '')[0] || '', m = NUMBERED.exec(label);
   lines.splice(r, 1);
+  if (label && lines[r]?.trim().startsWith('|') && !tableCells(lines[r])[0]) { lines[r] = setCell(lines[r], 0, 0, label); return ''; }
   if (!m) return '';
   const [, marks, name, k] = m;
   for (let i = r; i < lines.length; i++) {
@@ -430,19 +420,16 @@ function Table({ b, widthsKey, colRe, focus, setFocus, open, change, done, comme
   const label = take?.busy ? 'Generating voice…' : stale || !take?.src ? (take?.src ? 'Regenerate voice' : 'Generate voice')
     : play.on || play.t ? `${clock(play.t)} / ${clock(play.dur)}` : 'Play voice';
   // Enter in a body cell: the text after the cursor moves into the same column of a new row below, which takes the
-  // cursor; a numbered row (Body 1) makes it the next one (Body 2) and renumbers, with a comment to fix what cites them.
+  // cursor. The new row has no label: it continues the same line (one row per visual).
   const splitRow = (r, c, before, after) => {
-    const from = tableCells(b.src.split('\n')[r])[0].replace(/\*/g, '');
     after = after.trimStart();
     change(b.id, (src) => setCell(src, r, c, before.trimEnd()));
     document.activeElement?.blur(); // finishes this cell (its comment) before the new one opens
-    let made = '';
     change(b.id, (src) => {
       const l = src.split('\n');
-      made = c > 0 ? insertRow(l, r, setCell(blankRow(l), 0, c, after)) : (l.splice(r + 1, 0, setCell(blankRow(l), 0, c, after)), '');
+      l.splice(r + 1, 0, setCell(blankRow(l), 0, c, after));
       return l.join('\n');
     }, true);
-    if (made) comment(`You split ${from}: the new row is ${made}, and the later ones moved up one. Update what cites their numbers.`, made);
     setFocus({ id: b.id, r: r + 1, c, start: true });
   };
   // Delete or Backspace in an empty cell of a row with nothing else in it (but its label) deletes the row; a numbered

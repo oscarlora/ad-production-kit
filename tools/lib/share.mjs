@@ -34,11 +34,13 @@ function conceptOf(dir) {
   for (const n of briefs) {
     const { blocks } = parseDoc(readFileSync(join(dir, n), 'utf8')), on = inSections(blocks, /^concept/i);
     const fields = {}, media = [];
+    let cur = ''; // the labeled field a media block sits under: only the Reference's media is the reference
     blocks.forEach(({ src }, i) => {
       if (!on[i]) return;
-      const m = /^\*\*([^*]+?):\*\*\s*([\s\S]*)$/.exec(src.trim()), label = m?.[1].trim().toLowerCase();
-      if (m && !(label in fields)) fields[label] = plain(m[2]);
-      for (const it of mediaItems(src) || []) if (!/^(\.\.|\/)/.test(normalize(it.path)) && shown(it.path)) media.push(it.path);
+      const m = /^\*\*([^*]+?):?\*\*:?\s*([\s\S]*)$/.exec(src.trim()), label = m?.[1].trim().toLowerCase();
+      if (m) cur = label;
+      if (m && m[2] && !(label in fields)) fields[label] = plain(m[2]);
+      if (cur === 'reference') for (const it of mediaItems(src) || []) if (!/^(\.\.|\/)/.test(normalize(it.path)) && shown(it.path)) media.push(it.path);
     });
     if (Object.keys(fields).length) return { fields, media };
   }

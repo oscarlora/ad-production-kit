@@ -8,7 +8,7 @@ import { clock } from '../../lib/client/format.js';
 import { isTyping, useStored, useUndo } from '../../lib/client/hooks.js';
 import { ORIGIN, compose, cutDoc, isBed, joint, moveStretch, r3, reframe, unstack } from '../../engine/doc.js';
 import * as ops from '../../engine/ops.js';
-import { IcCursor, IcDl, IcFilm, IcFolder, IcGear, IcPanelClose, IcPanelOpen, IcPause, IcPlay, IcQuote, IcShape, IcSound, IcType } from '../icons.js';
+import { IcClock, IcCursor, IcDl, IcFilm, IcFolder, IcGear, IcPanelClose, IcPanelOpen, IcPause, IcPlay, IcQuote, IcShape, IcSound, IcType } from '../icons.js';
 import { Comments, Composer, commentNumbers } from '../workflow/parts.js';
 import { SafeZones, useZones, ZoneButton } from '../Player.js';
 import Inspector, { BrandColors, Pop, Settings } from './Inspector.js';
@@ -61,7 +61,6 @@ export default function Editor({ ws, brand, ad, edit }) {
   const [boxes, setBoxes] = useState([]); // where the frame on screen drew each clip (engine.boxes), bottom first
   const [waiting, setWaiting] = useState(false); // a clip's footage is still opening (its preview copy being made)
   const [draft, setDraft] = useState(null); // a spot marked on the frame for the next comment: { t, from (drag start), box }
-  const [about, setAbout] = useState([]); // clips the next comment is about, as pills in its field: [{ id, li, label }]
   const [sketch, setSketch] = useState(null); // Shape mode: the area marked for a new shape, { from, box } (fractions of the frame)
   const [focus, setFocus] = useState(null); // comment id
   const [lit, setLit] = useState(null); // the comment id under the pointer, in the list or on the timeline
@@ -94,7 +93,7 @@ export default function Editor({ ws, brand, ad, edit }) {
   const [pop, setPop] = useState(null);
   const closePop = useCallback(() => setPop(null), []);
   const [also, setAlso] = useState([]); // more picked with it (Shift or ⌘ click), for one change to them all
-  const [gap, setGap] = useState(null); // a picked empty stretch to close: { track (its name), t (a moment in it) }
+  const [gap, setGap] = useState(null); // a picked empty stretch to close: { track (its name) or group, t (a moment in it) }
   useEffect(() => { if (!sel) setAlso([]); }, [sel]);
   const api = editApi(ws, brand, ad);
   // The edit's documents as last read from disk or changed here: { own: { file, text, doc }, base (a version's) }.
@@ -359,6 +358,8 @@ export default function Editor({ ws, brand, ad, edit }) {
     const c = clips.find((x) => x.id === a.id), li = c?.lines && a.li != null ? a.li - target(c, 0).ref[2] : null;
     return c && (a.li == null || c.lines?.[li]) ? [{ c, li }] : [];
   })];
+  // The picked blocks are what the next comment is about: pills in its field, which come and go with the picking.
+  const pillOf = ({ c, li }) => (li == null ? labelOf(c) : `“${c.lines[li].text}”`);
   const tlSel = picks.map((p) => `${p.c.id}:${p.li ?? ''}`).join('|');
   // A media clip's source length (s), for trims to stop at: the library's, else read from the file once.
   const lens = useRef(new Map());
@@ -381,6 +382,13 @@ export default function Editor({ ws, brand, ad, edit }) {
     document.addEventListener('pointerdown', onDown);
     return () => document.removeEventListener('pointerdown', onDown);
   }, [holding]);
+  // One picked block let go of ({ id, li (its index in its file) }).
+  const drop = (one) => {
+    const same = (x) => x.id === one.id && x.li === one.li;
+    if (!same(sel)) return setAlso(also.filter((x) => !same(x)));
+    setSel(also[0] || null);
+    setAlso(also.slice(1));
+  };
   // add (Shift or ⌘): one more picked, or one fewer when it already is.
   const select = (c, li, add) => {
     setGap(null);
@@ -389,16 +397,13 @@ export default function Editor({ ws, brand, ad, edit }) {
     setMode('edit');
     setPop(null); // its settings open where it is clicked, once the press is let go without a drag
     const one = { id: c.id, li: li == null ? null : target(c, li).ref[2] }, same = (x) => x.id === one.id && x.li === one.li;
-    const pill = { ...one, label: li == null ? labelOf(c) : `“${c.lines[li].text}”` };
-    setAbout((a) => (!add ? [pill] : a.some(same) ? a.filter((x) => !same(x)) : [...a, pill]));
     if (!add || !sel) { setAlso([]); return setSel(one); }
-    if (same(sel)) { setSel(also[0] || null); return setAlso(also.slice(1)); }
-    setAlso(also.some(same) ? also.filter((x) => !same(x)) : [...also, one]);
+    if (same(sel) || also.some(same)) return drop(one);
+    setAlso([...also, one]);
   };
   // Several picked at once (a box dragged over the timeline).
   const selectMany = (list) => {
     const ones = list.map(({ c, li }) => { lenOf(c); return { id: c.id, li: li == null ? null : target(c, li).ref[2] }; });
-    setAbout(list.map(({ c, li }, i) => ({ ...ones[i], label: li == null ? labelOf(c) : `“${c.lines[li].text}”` })));
     if (ones.length) setMode('edit');
     setPop(null);
     setGap(null);
@@ -408,10 +413,18 @@ export default function Editor({ ws, brand, ad, edit }) {
   // The picked gap as it now is ([from, to] on the timeline), and closing it: its time leaves every track (the code path
   // of edit-video's cut). In a version, each part goes from the document it belongs to: its own hook before the join,
   // the shared body after.
-  const gapTi = gap && doc ? doc.tracks.findIndex((tr) => tr.name === gap.track) : -1;
-  const gapRange = gapTi >= 0 ? ops.gapAt(doc, gapTi, gap.t) : null;
-  const closeGap = () => {
-    if (!gapRange) return;
+  const gapTis = !gap || !doc ? [] : doc.tracks.flatMap((tr, i) => ((gap.group ? tr.group === gap.group : tr.name === gap.track) ? [i] : []));
+  const gapRange = gapTis.length ? ops.gapAt(doc, gapTis, gap.t) : null, gapOwn = gapTis.length ? ops.gapAt(doc, gapTis, gap.t, true) : null;
+  // only: on its track (or group) alone (ops.closeTrackGap), in the document of the clip after it.
+  const closeGap = (only) => {
+    if (only || !gapRange) {
+      const [a, b] = gapOwn || [], next = gapOwn && gapTis.flatMap((i) => doc.tracks[i].clips).find((c) => !c.lines && c.at >= b - 1e-3);
+      if (!next) return;
+      const tg = target(next), d = copyOf(tg.key), names = gapTis.map((i) => doc.tracks[i].name);
+      ops.closeTrackGap(d, d.tracks.flatMap((x, i) => (names.includes(x.name || `Track ${i + 1}`) ? [i] : [])), a + tg.shift, b + tg.shift);
+      commit(tg.key, d);
+      return setGap(null);
+    }
     const [a, b] = gapRange, head = cur.base ? joint(cur.own.doc, cur.base.doc)[1] : Infinity;
     let from = cur;
     for (const [x, y] of [[Math.max(a, head), b], [a, Math.min(b, head)]].filter(([x, y]) => y > x)) {
@@ -446,6 +459,23 @@ export default function Editor({ ws, brand, ad, edit }) {
   const thumbOf = (src, type) => {
     const [dir, id] = catalogOf(brandPath(ad, src)) || [];
     return id && type !== 'audio' ? { img: fileUrl(ws, brand, `${dir}_catalog/thumbs/${id}.jpg`) } : type === 'image' ? { img: url(src) } : type === 'video' ? { video: url(src) } : null;
+  };
+  // Several picked clips moved (or copied) together by one shift, when they all live in one document (a version's own,
+  // or the base it shares).
+  const together = (ids) => {
+    const tgs = ids.map((id) => target(clips.find((c) => c.id === id)));
+    return tgs.every((tg) => tg.key === tgs[0].key) ? { key: tgs[0].key, refs: tgs.map((tg) => tg.ref) } : null;
+  };
+  const dragMany = (ids) => { const g = together(ids), d = g && copyOf(g.key); return g && ((by) => ops.clearShift(d, g.refs, by)); };
+  const moveMany = (ids, by, copy) => {
+    const g = together(ids), d = g && copyOf(g.key);
+    if (!g) return;
+    const made = copy ? ops.copyClips(d, g.refs, by) : (ops.moveClips(d, g.refs, by), null);
+    commit(g.key, d);
+    if (!made) return;
+    const one = made.map(([ti, ci]) => ({ id: `${g.key === 'own' ? 'o' : 'b'}.${ti}.${ci}`, li: null }));
+    setSel(one[0]);
+    setAlso(one.slice(1));
   };
   const useClip = (c) => { seek(c.at); select(c); };
   // The versions sit in a row in the preview's top left, stacking into a column when the row would reach the frame.
@@ -544,8 +574,8 @@ export default function Editor({ ws, brand, ad, edit }) {
       if (k === 's') tools.split();
       if (k === 't') { e.preventDefault(); setMode('text'); }
       if (k === 'r') { e.preventDefault(); setMode('shape'); }
-      if (gapRange && !picked && (e.key === 'Backspace' || e.key === 'Delete')) { e.preventDefault(); closeGap(); }
-      if (gapRange && e.key === 'Escape') setGap(null);
+      if ((gapRange || gapOwn) && !picked && (e.key === 'Backspace' || e.key === 'Delete')) { e.preventDefault(); closeGap(e.shiftKey || !gapRange); }
+      if ((gapRange || gapOwn) && e.key === 'Escape') setGap(null);
       if (picked) {
         if (e.key === 'Backspace' || e.key === 'Delete') { e.preventDefault(); tools.remove(e.shiftKey); }
         if (e.key === '[' || e.key === ']') tools.retime(e.key === '[' ? 'start' : 'end', live.current.t - (e.key === '[' ? block.at : block.end));
@@ -686,7 +716,15 @@ export default function Editor({ ws, brand, ad, edit }) {
   };
 
   const comments = useMemo(() => edit.comments.filter((n) => (n.plan || 'edit.json') === plan.file), [edit.comments, plan.file]);
-  const lead = (n) => <span className="ed-comment__time"><b className="ed-comment__num">{nums.get(n.id)}</b>{clock(n.t, true)}{n.to > n.t && `–${clock(n.to, true)}`}{n.clips?.length > 0 && <span className="ed-comment__clips" title={n.clips.join(', ')}> · {n.clips.join(', ')}</span>}</span>;
+  // A comment's head: its number in a circle colored like its dot on the ruler, then its moment and its clips, each by
+  // its icon.
+  const lead = (n) => (
+    <span className="ed-comment__tags">
+      <b className="ed-comment__num" data-status={n.status}>{nums.get(n.id)}</b>
+      <span className="ed-comment__tag"><IcClock />{clock(n.t, true)}{n.to > n.t && `–${clock(n.to, true)}`}</span>
+      {n.clips?.length > 0 && <span className="ed-comment__tag ed-comment__clips" title={n.clips.join(', ')}><IcFilm /><span>{n.clips.join(', ')}</span></span>}
+    </span>
+  );
   const pending = useMemo(() => comments.filter((n) => n.status !== 'approved'), [comments]);
   const nums = useMemo(() => commentNumbers(comments), [comments]);
   // Only open comments mark the frame: a done one's box would cover the change it asks you to judge.
@@ -708,10 +746,10 @@ export default function Editor({ ws, brand, ad, edit }) {
   const aim = draft ? `${clock(draft.t, true)}${spot ? ' · spot' : ''}` : range ? `${clock(range[0], true)}–${clock(range[1], true)}` : null;
   const sendAdd = (text) => {
     const at = draft ? { t: draft.t, box: spot } : range ? { t: range[0], to: range[1], box: null } : { t: live.current.t, box: null };
-    api({ comment: { ...at, text, plan: plan.file, ...(about.length && { clips: about.map((x) => x.label) }) } }).catch((er) => setError(er.message));
+    api({ comment: { ...at, text, plan: plan.file, ...(picks.length && { clips: picks.map(pillOf) }) } }).catch((er) => setError(er.message));
     setRange(null);
     setDraft(null);
-    setAbout([]);
+    setSel(null);
   };
   const pickRange = (r, done) => { setRange(r); if (done) toComment(); };
   const outline = mode === 'edit' && picked && !playing && boxes.findLast(([id]) => id === picked.id)?.[1].map((p) => p.map((v) => Math.min(1, Math.max(0, v))).join()).join(' '); // kept inside the frame, so a clip filling it (or larger) still shows its outline
@@ -837,7 +875,7 @@ export default function Editor({ ws, brand, ad, edit }) {
                   hint="Write below for the playhead's moment, click or drag on the frame to mark a spot, or drag along the ruler in Comment mode for a stretch." />
                 {/* on the playhead's moment (following it), or the stretch or spot marked */}
                 <Composer inputRef={addRef} pill={aim || clock(t, true)} set={!!aim} onClear={() => { setDraft(null); setRange(null); }} onSend={sendAdd}
-                  pills={about.map((x) => ({ key: `${x.id}:${x.li}`, label: x.label, onRemove: () => setAbout((a) => a.filter((y) => y !== x)) }))}
+                  pills={picks.map((p) => ({ key: `${p.c.id}:${p.li}`, label: pillOf(p), onRemove: () => drop({ id: p.c.id, li: p.li == null ? null : target(p.c, p.li).ref[2] }) }))}
                   pillTitle={aim ? 'What the comment is on' : 'The playhead\'s moment: drag along the ruler in Comment mode for a stretch, or on the frame for a spot'} />
               </>
             )}
@@ -872,9 +910,9 @@ export default function Editor({ ws, brand, ad, edit }) {
             // made shorter: the gap it leaves is picked, so Delete (or its button) closes it
             if (to == null && li == null && ((mode === 'end' && by < 0) || (mode === 'start' && by > 0))) setGap({ track: doc.tracks.find((tr) => tr.clips.some((x) => x.id === c.id))?.name, t: mode === 'end' ? c.end - 1e-3 : c.at + 1e-3 });
           }}
-          gap={gapRange && { track: gap.track, range: gapRange }} onGap={(track, t) => setGap(track ? { track, t } : null)} onCloseGap={closeGap}
-          onSkim={(x) => draw(x ?? live.current.t)} onOrder={orderTrack} onMoveStretch={moveClipStretch} onCopy={(c, by, to) => change(c, null, (d, ref) => ops.copyTo(d, ref, by, to))} onGroup={(names) => regroup((d) => ops.groupTracks(d, names))} onUngroup={(names) => regroup((d) => ops.ungroupTracks(d, names))}
-          onOrderGroup={(g, before) => regroup((d) => ops.orderGroup(d, g, before))} onRenameGroup={(g, to) => changeEach((d) => ops.renameGroup(d, g, to))} onRename={(name, to) => changeEach((d) => ops.renameTrack(d, name, to))} onRemove={(name) => { changeEach((d) => ops.removeTrack(d, name)); setSel(null); }}>
+          gap={(gapRange || gapOwn) && { ...gap, range: gapRange || gapOwn, all: !!gapRange, own: !!gapOwn }} onGap={(row, t) => setGap(row && { ...row, t })} onCloseGap={closeGap}
+          onSkim={(x) => draw(x ?? live.current.t)} onOrder={orderTrack} onMoveStretch={moveClipStretch} onDragMany={dragMany} onMoveMany={moveMany} onCopy={(c, by, to) => change(c, null, (d, ref) => ops.copyTo(d, ref, by, to))} onGroup={(names) => regroup((d) => ops.groupTracks(d, names))} onUngroup={(names) => regroup((d) => ops.ungroupTracks(d, names))}
+          onOrderGroup={(g, before) => regroup((d) => ops.orderGroup(d, g, before))} onJoin={(name, g) => regroup((d) => ops.joinGroup(d, name, g))} onRenameGroup={(g, to) => changeEach((d) => ops.renameGroup(d, g, to))} onRename={(name, to) => changeEach((d) => ops.renameTrack(d, name, to))} onRemove={(name) => { changeEach((d) => ops.removeTrack(d, name)); setSel(null); }}>
           <button type="button" className="ed__play" onClick={() => (playing ? pause() : play())} aria-label={playing ? 'Pause' : 'Play'}>
             {playing ? <IcPause /> : <IcPlay />}
           </button>

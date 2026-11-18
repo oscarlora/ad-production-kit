@@ -43,7 +43,7 @@ const host = process.env.STUDIO_HOST || '127.0.0.1';
 const shownHost = host === '127.0.0.1' ? 'localhost' : host;
 const probeHost = host === '0.0.0.0' || host === '::' ? '127.0.0.1' : host; // where to reach it from here
 
-// Two launches on one port can knock each other's server down, so walk up to a free port.
+// A port another app holds: walk up to a free one.
 function isPortFree(p) {
   return new Promise((resolve) => {
     const srv = net.createServer();
@@ -57,15 +57,31 @@ async function findFreePort(start, tries = 20) {
   for (let p = start; p < start + tries; p++) if (await isPortFree(p)) return p;
   throw new Error(`No free port found in ${start}-${start + tries - 1}. Set PORT to something else.`);
 }
-// One Studio covers every workspace and brand: if it's already running, point there instead of starting another.
-const running = await fetch(`http://${probeHost}:${requestedPort}/`, { signal: AbortSignal.timeout(3000) })
-  .then(async (r) => (await r.text()).includes('Ad Production Kit')).catch(() => false);
-if (running) {
+// One Studio per checkout, whatever port was asked for: .studio.json names the running one. A healthy one is
+// reused; one that stopped answering (a dependency swapped under it, a stuck dev server) is stopped and replaced.
+const LOCK = join(here, '.studio.json');
+const alive = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };
+// Still this launcher, not another process that reused the pid (no `ps` on Windows: the lock counts as stale).
+const isLauncher = (pid) => alive(pid) && /dev\.mjs/.test(spawnSync('ps', ['-p', String(pid), '-o', 'command='], { encoding: 'utf8' }).stdout || '');
+const isStudio = (p) => fetch(`http://${probeHost}:${p}/`, { signal: AbortSignal.timeout(15_000) })
+  .then(async (r) => r.ok && (await r.text()).includes('Ad Production Kit')).catch(() => false);
+let lock = null;
+try { lock = JSON.parse(readFileSync(LOCK, 'utf8')); } catch { /* none */ }
+if (lock && isLauncher(lock.pid)) {
+  if (await isStudio(lock.port)) {
+    console.log(`Studio is already running on http://${shownHost}:${lock.port}`);
+    process.exit(0);
+  }
+  console.log(`Studio on port ${lock.port} isn't answering; restarting it.`);
+  process.kill(lock.pid, 'SIGTERM');
+  for (let i = 0; i < 50 && alive(lock.pid); i++) await new Promise((r) => setTimeout(r, 100));
+} else if (await isStudio(requestedPort)) { // one started before .studio.json existed
   console.log(`Studio is already running on http://${shownHost}:${requestedPort}`);
   process.exit(0);
 }
-const port = String(await findFreePort(Number(requestedPort)));
-if (port !== requestedPort) console.log(`Port ${requestedPort} is taken by another app; Studio uses ${port} instead.\n`);
+const wanted = String(lock?.port || requestedPort);
+const port = String(await findFreePort(Number(wanted)));
+if (port !== wanted) console.log(`Port ${wanted} is taken by another app; Studio uses ${port} instead.\n`);
 
 const env = { ...process.env };
 // Next allows one server per build dir, so any non-default port gets its own dist dir.
@@ -117,6 +133,10 @@ const run = (args, label) => {
 // Exit with the server; on a stop signal, give it 3 s to finish, then end it. Next otherwise waits on any open
 // connection (a live page, a playing video) and an old server lingers on after Studio restarts.
 function stopWith(child) {
+  writeFileSync(LOCK, JSON.stringify({ pid: process.pid, port: Number(port) }) + '\n');
+  process.on('exit', () => {
+    try { if (JSON.parse(readFileSync(LOCK, 'utf8')).pid === process.pid) rmSync(LOCK); } catch { /* gone */ }
+  });
   child.on('exit', (code) => process.exit(code ?? 0));
   for (const sig of ['SIGTERM', 'SIGINT', 'SIGHUP']) {
     process.on(sig, () => {

@@ -12,8 +12,8 @@ words for this brand and persona, and make it from the brand's footage.
    Its record's `analysis` is the breakdown: each shot with its times, the on-screen text, what's
    heard. It shows on Studio's **Swipe** page.
 2. **Set up the ad** (AGENTS.md, To make an ad), its format the reference's. Put the swipe item's id
-   in the ad's record (`"swipe"`) and its video under Reference in the CONCEPT section
-   (`![](../../inputs/media/<file>)`).
+   in the ad's record (`"swipe"`), a copy of its video in the ad's `refs/`, and that copy under Reference in
+   the CONCEPT section (`![](refs/<file>)`; the review link shows only references inside the ad's folder).
 3. **Load the brand context**, then read the breakdown into the beats: what each one does (hook,
    offer, feature, proof, CTA), its on-screen words, its length, and the music.
 4. **Concepts:** 3, each fitted to the reference's beats (**write-copy**, for every line); the user
@@ -22,13 +22,14 @@ words for this brand and persona, and make it from the brand's footage.
 5. **Brief:** the CONCEPT section (the targeted awareness stage under Persona), then a beats table:
    `| # | Beat | Text | Tags | Footage |`, the footage a loose shot idea per beat. The user edits it in
    Studio.
-6. **Footage:** a clip per beat from the brand's library (**search-media**), no one visibly talking. Each
+6. **Footage:** a clip per beat from the brand's library (**search-media**), no one visibly talking
+   (except the product going onto real skin: that proof stays). Each
    shot shows what its own version's words say (an energy version: tired, then lively), from the hook on,
    and no two versions share shots. A reference cutting between faces before and after needs real pairs:
    the same woman before, then after, wherever the library has her.
 7. **Edit** (**edit-video**): the reference's text style (**caption-video**, Boxed for Instagram's own
    text), as many texts on screen at once as it shows (one held line: each new line replaces the last,
    in its spot), the reference's pacing, and music only if the reference has music (**add-music**: the
-   same feel). Cuts land on the song's hits: first its drops and re-entries (a jump in loudness after a
+   same feel; without it, the shots' own sound, **edit-video**'s Sound). Cuts land on the song's hits: first its drops and re-entries (a jump in loudness after a
    quiet), then bar lines counted from them, never a plain beat grid. Review in Studio until approved, then export and push.
 8. **Hand off** the brand's way (its `inputs/brief-templates.md`, or **write-handoff**).
