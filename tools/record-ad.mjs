@@ -7,11 +7,11 @@
 //     "id": 41,
 //     "status": "in-progress | pending-review | approved",    // making it · made, waiting for the user · approved
 //     "concept":   { "product": "", "persona": "", "awareness": "", "angle": "", "format": "" },
-//     "swipe":     "00198",                                           // the swipe item (catalog id) it replicates
-//     "meta":      { "headline": "", "primary_text": "" },            // Meta in-platform copy, copied from the ad's meta.md (write-meta-copy)
+//     "swipe":     "00198",                                           // the swipe item (catalog id) it replicates//     "meta":      { "headline": "", "primary_text": "" },            // Meta in-platform copy, copied from the ad's meta.md (write-meta-copy); several versions: { "V1": {…}, … }
 //     "generation": {
 //       "model": "gpt-image-2.6", "resolution": "2K", "aspect": "4:5",
 //       "prompt": "the exact prompt", "refs": ["inputs/media/.../x.png"],
+//       "versions": { "V1": "its prompt", "V2": "…" },              // an ad with versions: one prompt each (Studio's tabs)
 //       "output": "workspaces/<WS>/Acme/outputs/41_..._.png",      // the generator's --out as stamped:
 //       "outputs": ["workspaces/<WS>/Acme/outputs/41_..._.png"],   //   repo-relative, or absolute
 //       "generatedAt": "<iso>"
@@ -51,13 +51,20 @@ function hook(r) {
   const m = brief && /^\|\s*\**Hook\s*1?\**\s*\|([^|]*)\|.*((?:\n\|\s*\|[^|\n]*\|.*)*)/im.exec(readFileSync(brief, 'utf8'));
   return m && [m[1], ...m[2].split('\n').slice(1).map((l) => l.split('|')[2])].map((s) => s.trim()).join(' ');
 }
-// meta.md (**Headline** then **Primary text**, each a bold label over its text) → the record's meta.
+// meta.md (**Headline**, **Primary text** and **Description**, each a bold label over its text; several versions each
+// under a "## V1" heading) → the record's meta: { headline, primary_text, description }, or { V1: {…}, V2: {…} }.
 for (const r of recs) {
   const dir = folders.find((n) => n.startsWith(`${r.id}_`));
   const md = dir && join(outputs, dir, 'meta.md');
   if (!md || !existsSync(md)) continue;
-  const part = (label) => new RegExp(`^\\*\\*${label}\\*\\*\\s*$([\\s\\S]*?)(?=^\\*\\*[^*\\n]+\\*\\*\\s*$|(?![\\s\\S]))`, 'im').exec(readFileSync(md, 'utf8'))?.[1].trim() || '';
-  const meta = { headline: part('Headline'), primary_text: part('Primary text') };
+  const copy = (text) => {
+    const part = (label) => new RegExp(`^\\*\\*${label}\\*\\*\\s*$([\\s\\S]*?)(?=^\\*\\*[^*\\n]+\\*\\*\\s*$|(?![\\s\\S]))`, 'im').exec(text)?.[1].trim() || '';
+    const out = { headline: part('Headline'), primary_text: part('Primary text'), description: part('Description') };
+    if (!out.description) delete out.description;
+    return out;
+  };
+  const parts = readFileSync(md, 'utf8').split(/^##\s+(V\d+)\s*$/m);
+  const meta = parts.length > 1 ? Object.fromEntries(Array.from({ length: (parts.length - 1) / 2 }, (_, i) => [parts[2 * i + 1], copy(parts[2 * i + 2])])) : copy(parts[0]);
   if (JSON.stringify(meta) === JSON.stringify(r.meta)) continue;
   r.meta = meta;
   const file = join(jsonDir, `${r.id}.json`);

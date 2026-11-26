@@ -3,6 +3,8 @@
 // with their reason. A Drive folder is tracked in drive-sources.json, so re-runs download only new
 // files. Each record's source: generated (--generated), the link it was pulled from, or an upload.
 // --swipe marks the new files as swipe: ads to replicate, shown on Studio's Swipe page, not in footage searches.
+// In local analysis (the default) a run stops after writing the briefs; once the agent has described them, the next
+// run (no --source) saves the descriptions and finishes: vectors, index, previews, push.
 import { existsSync, mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs';
 import { basename, join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
@@ -14,7 +16,7 @@ import { analyzeMany } from './analyze-media.mjs';
 import { embedAll } from './embed-media.mjs';
 import { buildIndex } from './record-media.mjs';
 import { r2FromEnv } from './lib/r2.mjs';
-import { requireKeys, spendText } from './lib/analyze.mjs';
+import { requireKeys, spendText, analysisMode } from './lib/analyze.mjs';
 import { readDriveSources, writeDriveSources } from './lib/drive.mjs';
 
 const TOOLS = fileURLToPath(new URL('.', import.meta.url));
@@ -23,14 +25,15 @@ const node = (script, args) => spawnSync(process.execPath, [join(TOOLS, script),
 const HELP = `catalog-media.mjs — media to searchable library: pull → probe → analyze → embed → index → previews → push
 
   node tools/catalog-media.mjs --brand workspaces/<WS>/<Brand> [--source "<folder|Drive link|URL>"]
-       [--generated | --swipe] [--jobs 2] [--no-push] [--dry-run]
+       [--generated | --swipe] [--tags "unaware,ugc"] [--jobs 2] [--no-push] [--dry-run]
     --source     what to add; without it, finishes what is pending and pushes
     --generated  the files were made by ADPK (else: the link each was pulled from, or an upload)
     --swipe      the files are ads or content to replicate (Studio's Swipe page; search-media --swipe)
+    --tags       comma-separated tags for the new files (Studio's search finds them)
     --jobs       videos probed at once (default 2, 1 on a light computer)
-    --no-push    keep the library local (default: push to R2 when the workspace has keys)
+    --no-push    keep the library local (default: push inputs/media to R2 when the workspace has keys)
     --dry-run    list what a Drive folder pull would download, then stop
-Analysis: Gemini on kie.ai (<WS>_KIE_API_KEY; or sunra.ai, <WS>_SUNRA_API_KEY). Search vectors are made locally (no key).`;
+Analysis: local by default; with <WS>_ANALYSIS=gemini, Gemini on sunra.ai (<WS>_SUNRA_API_KEY). Search vectors are made locally (no key).`;
 
 const a = parseArgs(process.argv.slice(2), { flags: ['no-push', 'dry-run', 'generated', 'swipe'], help: HELP });
 if (!a.brand) usage(HELP);
@@ -38,7 +41,12 @@ if (a.jobs) process.env.MEDIA_JOBS = String(a.jobs);
 const brand = resolve(a.brand);
 const paths = catalogPaths(brand);
 const media = paths.media;
-if (!a['dry-run']) requireKeys(media); // fail before any work
+const local = analysisMode(media) === 'local';
+if (!a['dry-run'] && !local) requireKeys(media); // fail before any work
+
+// Each step's time, so a slow one shows.
+let t0 = Date.now();
+const took = (step) => { console.log(`time: ${step} ${((Date.now() - t0) / 1000).toFixed(1)} s`); t0 = Date.now(); };
 
 // 1. Pull — local folders are probed in place; links go through pull-media into a temp cache.
 let dir = null, cache = null, drive = null;
@@ -48,6 +56,7 @@ if (a.source && !existsSync(a.source)) {
   if (!ok || a['dry-run']) { rmSync(cache, { recursive: true, force: true }); process.exit(ok ? 0 : 1); }
   try { drive = JSON.parse(readFileSync(join(cache, '.drive-pull.json'), 'utf8')); } catch {}
   dir = cache;
+  took('pull');
 } else if (a['dry-run']) { console.error('--dry-run needs a Drive folder --source.'); process.exit(1); }
 else if (a.source) {
   if (statSync(a.source).isFile()) { console.error('Pass a folder (put single files in a folder).'); process.exit(1); }
@@ -68,10 +77,12 @@ try {
     const manifest = await planAndProbe({ dir, media, sourceOf });
     fresh = manifest.filter((m) => !m.existing).length;
     newIds = manifest.filter((m) => !m.existing).map((m) => m.id);
-    if (a.swipe) for (const id of newIds) mergeRecord(paths, { id, swipe: true });
+    const tags = a.tags ? String(a.tags).split(',').map((t) => t.trim()).filter(Boolean) : null;
+    for (const id of newIds) if (a.swipe || tags) mergeRecord(paths, { id, ...(a.swipe && { swipe: true }), ...(tags && { tags }) });
     for (const w of new Set(manifest.flatMap((m) => m.warnings || []))) console.error('WARN: ' + w);
     for (const m of manifest.filter((x) => x.existing && /^same bytes/.test(x.reason))) console.log(`skip ${basename(m.src)} — ${m.reason}`);
     console.log(`${manifest.length} files · ${fresh} new · ${manifest.length - fresh} already cataloged`);
+    took('probe');
 
     // Record Drive files now that they have catalog ids.
     if (drive) {
@@ -83,21 +94,11 @@ try {
   }
 
   // 3. Analyze new files plus any left unanalyzed.
-  const res = await analyzeMany({ media, all: true });
-
-  // 4. Vectors + index.
-  await embedAll({ media });
-  const n = buildIndex(paths);
-  console.log(`catalog: ${n} assets · analysis ${spendText()}${res.failed.length ? ` · ${res.failed.length} failed analysis (re-run to retry)` : ''}`);
-
-  // 5. Studio's preview copies of the new videos (after analysis renamed them; they sync), then push to R2 when the
-  // workspace has creds — originals only when some were added or renamed.
-  const newVideos = newIds.map((id) => readRecord(paths, id)?.file?.name).filter((f) => f && typeOf(f) === 'video').map((f) => join(media, f));
-  if (newVideos.length) node('edit-video.mjs', ['previews', ...newVideos]);
-  if (!a['no-push']) {
-    if (r2FromEnv(loadEnv(), inferWorkspace(brand))) node('sync-brand.mjs', ['--push', brand, ...(fresh || res.done.length ? ['--originals'] : [])]);
-    else console.log('No R2 creds for this workspace — library kept local only.');
-  }
+  // Local: briefs only for this run's new files (older undescribed ones: analyze-media --all); Gemini: all of them.
+  const res = await analyzeMany({ media, all: !local, ids: local ? newIds : null });
+  took('analyze');
+  if (res.pending?.length) console.log(`\n${res.pending.length} to describe (catalog-media skill, "Describe locally"), then run this again without --source to finish:\n  ${res.pending.join('\n  ')}`);
+  else await finish(res);
 
   if (drive) {
     console.log(`\nDrive "${drive.folderName}" (${drive.folderId}, via ${drive.via}): ${drive.downloaded.length} new · ${drive.seen} already seen · ${drive.notMedia.length} not media · ${drive.failed.length} failed`);
@@ -106,4 +107,22 @@ try {
   }
 } finally {
   if (cache) rmSync(cache, { recursive: true, force: true });
+}
+
+async function finish(res) {
+  // 4. Vectors + index.
+  await embedAll({ media });
+  const n = buildIndex(paths);
+  took('vectors and index');
+  console.log(`catalog: ${n} assets · analysis ${local ? 'local' : spendText()}${res.failed.length ? ` · ${res.failed.length} failed analysis (re-run to retry)` : ''}`);
+
+  // 5. Studio's preview copies of the new videos (after analysis renamed them; they sync), then push the library (only
+  // it: the rest of the brand goes up with its own work) to R2 when the workspace has creds — originals only when some
+  // were added or renamed.
+  const newVideos = [...new Set([...newIds, ...res.done.map((d) => d.id)])].map((id) => readRecord(paths, id)?.file?.name).filter((f) => f && typeOf(f) === 'video').map((f) => join(media, f));
+  if (newVideos.length) { node('edit-video.mjs', ['previews', ...newVideos]); took('preview copies'); }
+  if (!a['no-push']) {
+    if (r2FromEnv(loadEnv(), inferWorkspace(brand))) { node('sync-brand.mjs', ['--push', media, ...(fresh || res.done.length ? ['--originals'] : [])]); took('push'); }
+    else console.log('No R2 creds for this workspace — library kept local only.');
+  }
 }

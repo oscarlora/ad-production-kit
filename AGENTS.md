@@ -27,8 +27,8 @@ Every file here — skills, docs, code, comments — is as short and plain as it
   the name whenever possible (`skills/pull-media/` ↔ `tools/pull-media.mjs`).
 - Before finishing, reread the change and cut anything not needed. Check that every `tools/` path
   and flag you mention exists, run `node tools/check-public.mjs --all`, and if you touched Studio,
-  check the page, running the user's instance with `--dev` (hot reload) while you change it; never
-  start a second one.
+  check the page, running the user's instance with `--dev` (hot reload) while you change it (restart it
+  yourself, without asking); never start a second one.
 - Learnings go into ADPK (a skill, a tool or this file), or for one brand into its memory
   (**save-brand-memory**), never an agent's private memory. When an ad is done, tell the user what
   its revisions taught as the reasoning behind each call (what to do when, and why), not the
@@ -61,7 +61,7 @@ workspace's R2 bucket when it has one (see Operating principles).
       _custom/           # the workspace's own skills and tools (extensions or changes to ADPK); load them when working it
       <Brand>/
         inputs/          # research-brand's files: brand.md, products/<product>.md (+ -personas, -angles), customers.md,
-                         # competitors.md, ads.md, formats.md, DESIGN.md, products.json · memory.md, uploads.json, brief-templates.md,
+                         # competitors.md, ads.md, formats.md, DESIGN.md, products.json · memory.md, formulas.md, offers.md, uploads.json, brief-templates.md,
                          # text-styles.json, clip-styles.json (the styles saved in Studio's editor)
           sources/       # what research collected: reviews.csv, pages/, ads/, posts.md, competitors/, files/
           media/         # the searchable media library (catalog-media)
@@ -74,7 +74,7 @@ workspace's R2 bucket when it has one (see Operating principles).
     studio/   # the local web app: Board · Media · Swipe · Workflow · Pages (node studio/dev.mjs), and /chat: you, run by the Agent SDK
     desktop/  # the Mac app: Studio and the chat side by side (Studio's /app page)
     share/    # review links' page and server, a Cloudflare Worker on the workspace's bucket (tools/share-ads.mjs)
-    .env      # per-workspace keys (<WS>_…; see .env.example). Other than the kie key at setup, the user
+    .env      # per-workspace keys (<WS>_…; see .env.example). Other than the sunra key at setup, the user
               # pastes keys into the file, not chat. Read keys from disk only and never echo them.
 
 ## Skills
@@ -87,7 +87,7 @@ every ID, `AC ad 11 + 12 – …`), start its .md with a **CONCEPT** section (it
 Workflow page without asking (**open-studio**; the user watches each step land there and edits there).
 Then reply with the plan: the steps in order, what you'll ask them, and that they can watch it in Studio. Then follow its workflow:
 
-- **make-image-ad** — image ads, static or animated GIF
+- **make-image-ad** — image ads
 - **make-ai-podcast** — podcast video ads
 - **make-ai-song** — song video ads
 - **make-ai-animation** — animated video ads, narrated or dialogue
@@ -99,12 +99,13 @@ Then reply with the plan: the steps in order, what you'll ask them, and that the
 Scripts need no workflow: **write-copy**.
 
 Every workflow starts by loading the brand context from `inputs/`: `brand.md`, the product's
-`products/<product>.md`, `-personas.md` and `-angles.md`, `customers.md`, `DESIGN.md` and
-`memory.md`, plus `ads.md` and `competitors.md` when ideating concepts; if the research or DESIGN.md
+`products/<product>.md`, `-personas.md` and `-angles.md`, `customers.md`, `DESIGN.md`,
+`memory.md`, `formulas.md` and `offers.md`, plus `ads.md` and `competitors.md` when ideating concepts; if the research or DESIGN.md
 is missing or thin, run **research-brand** first. The session works
 only on its own ads: when a request points at another (its Studio page, its folder, a tool saying another
 session is editing it), name that ad and ask before touching it. Write the ad's record (`outputs/json/<ID>.json`, schema in `tools/record-ad.mjs`) as
-`in-progress`; set `pending-review` when its output lands for the user, and `approved` on their yes.
+`in-progress`; set `pending-review` when its output lands for the user, and `approved` on their yes. Every ad, video
+too, ends with its Meta copy (**write-meta-copy**) unless the brand's `memory.md` says otherwise.
 Refresh the index (`node tools/record-ad.mjs --index <brand outputs/ dir>`) when a record's status changes.
 From the moment the ad's folder has a script, brief or edit until handoff, keep **edit-video**'s review
 loop (`comments --wait`) running in the background, restarted after each batch, so every comment the user
@@ -112,7 +113,7 @@ leaves in Studio reaches you.
 
 Steps (each owns its procedure and rules):
 
-- **ADPK setup:** set-up-adpk (install, the kie key, the welcome)
+- **ADPK setup:** set-up-adpk (install, the sunra key, the welcome)
 - **Brand setup:** pull-reviews, research-brand, ideate-personas-angles, pull-fonts
 - **Media library:** pull-media, catalog-media, search-media
 - **Making:** plan-batch, ideate-image-format, write-copy, write-meta-copy, write-prompt,
@@ -122,16 +123,16 @@ Steps (each owns its procedure and rules):
 
 ## Operating principles
 
-- **Providers:** everything runs on kie (`<WS>_KIE_API_KEY`). The only models are `MODELS` in
+- **Providers:** everything runs on sunra.ai (`<WS>_SUNRA_API_KEY`). The only models are `MODELS` in
   `tools/lib/providers.mjs` (defaults and fallbacks there); switch to a fallback, or pass
-  `--unlisted-model`, only on the user's yes after telling them. Music and SFX run on Suno. Media
-  analysis runs on Gemini 3.6 Flash (`tools/lib/analyze.mjs`); search vectors (`tools/lib/embed.mjs`)
-  and caption word timings (Whisper) run on this computer. Everything falls back, when kie rejects a
-  request before generating, to sunra.ai (`<WS>_SUNRA_API_KEY`; the same models, but ElevenLabs for
-  SFX), then the Vercel AI Gateway (`<WS>_AI_GATEWAY_API_KEY`; never suggest it); `--provider` forces
-  one.
-- **Video: render at the tool's default tier, never upscale.** Video runs on Seedance 2.5, and on
-  Gemini Omni 1.2 Flash to rework a video (its 720p takes are final). Seedance drafts at 480p; after approval, and only when the user asks, make the 1080p version of that same take (`generate-video.mjs --upgrade <clip>`, within 7 days),
+  `--unlisted-model`, only on the user's yes after telling them. Music runs on Suno and SFX on ElevenLabs. Media
+  analysis is yours by default, from what this computer makes of each file (**catalog-media**), or Gemini 3.6 Flash
+  when `<WS>_ANALYSIS=gemini`; search vectors (`tools/lib/embed.mjs`), caption word timings (Whisper) and sound labels
+  run on this computer. What sunra rejects before generating falls back, where a tool has it, to the Vercel AI
+  Gateway (`<WS>_AI_GATEWAY_API_KEY`; never suggest it); `--provider` forces one. A workspace's work runs only on its own `<WS>_` keys: when they're out of balance, stop and ask; use or offer
+  another workspace's key only when the user asks for it (the Shared library has no keys: `ADPK_KEYS_FROM=<WS>` names who pays).
+- **Video: render at the tool's default tier, never upscale.** Video runs on Seedance 2.5 (MiniMax H3 Max,
+  sunra only, for flat 2D drawn scenes), and on Gemini Omni 1.2 Flash to rework a video (its 720p takes are final). Seedance drafts at 480p; after approval, and only when the user asks, make the 1080p version of that same take (`generate-video.mjs --upgrade <clip>`, within 7 days),
   or a fresh 720p take. Before choosing, tell them the difference in plain words: 720p usually does
   the job at well under half the price but is a new take, so it can come out slightly different;
   1080p keeps the approved take exactly. Never enlarge or upscale a take, or use it as a reference.
@@ -142,7 +143,7 @@ Steps (each owns its procedure and rules):
   `--originals` adds heavy media, which tools otherwise download one by one when they read it and
   Studio streams, playing videos from their synced light copies; `--brands <WS>` lists brands) and
   push when done (`--push`). `--free <brand dir>` deletes heavy files the bucket has an exact copy of,
-  keeping the computer light. Push never deletes: after renaming or deleting a folder, clear the old
+  keeping the computer light; every push does it for those unused for 14 days. Push never deletes: after renaming or deleting a folder, clear the old
   one with `--remove <brand dir> <relpath>`. R2 is last-write-wins, so pull before you edit; pull and
   `--free` never touch an ad being edited here. Without R2 keys, everything stays local.
 - **Private brand data never goes in tracked files.** Examples use the placeholder brand Acme. A
@@ -153,7 +154,7 @@ Steps (each owns its procedure and rules):
   off-brand on your own judgment. A reference they give for an ad goes in its `refs/` and into the Swipe
   (`node tools/catalog-media.mjs --brand <brand dir> --source <file or link> --swipe`).
 - **Approved generated material goes into the media library** (**catalog-media**, `--generated`): clips, stills and sounds to build ads from,
-  the moment the user approves each, without being asked; when an ad is approved, check that every generated file it uses is there. Never finished ads (they live in `outputs/` and the Board), unapproved takes, intermediates or trimmed copies: analysis costs money per file.
+  the moment the user approves each, without being asked; when an ad is approved, check that every generated file it uses is there. Never finished ads (they live in `outputs/` and the Board), unapproved takes, intermediates or trimmed copies: describing each file costs time and money.
 - **Speed:** only when the user asks how to get changes faster, suggest leaving all their comments and
   asking for one batch, and, in Claude Code, fast mode (`/fast`).
 - **Sub-agents only for long work** — a large ingestion, a batch, a long video revision — never for

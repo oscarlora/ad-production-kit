@@ -57,14 +57,21 @@ const INSET = 14; // px of track padding each side (matches .player__track::befo
 const PEEK_W = 160;
 const SNAP_PX = 8;
 
+// A record's sprite sheets (older records have one, `sheet`).
+export const sheetsOf = (sp) => sp.sheets || [sp.sheet];
+// Sprite frame i → [sheet index, cell] (sp.urls: one URL per sheet).
+export function spriteAt(sp, i) {
+  const per = sp.cols * sp.rows, last = sp.urls.length * per - 1, k = Math.max(0, Math.min(last, i));
+  return [Math.floor(k / per), k % per];
+}
 // The sprite-sheet frame at time t (of dur), as background styles for a box of the frame's shape.
 // Clamped to the frames the clip filled, so it never lands on an empty cell.
 export function spriteCell(sp, t, dur) {
-  const frames = Math.max(1, Math.min(sp.cols * sp.rows, Math.round(dur / (sp.interval || 1)) || 1));
-  const i = Math.max(0, Math.min(frames - 1, Math.floor(t / (sp.interval || 1))));
+  const frames = Math.max(1, Math.round(dur / (sp.interval || 1)) || 1);
+  const [s, i] = spriteAt(sp, Math.min(frames - 1, Math.floor(t / (sp.interval || 1))));
   const pos = (k, n) => `${n > 1 ? (k / (n - 1)) * 100 : 0}%`;
   return {
-    backgroundImage: `url(${sp.url})`,
+    backgroundImage: `url(${sp.urls[s]})`,
     backgroundSize: `${sp.cols * 100}% ${sp.rows * 100}%`,
     backgroundPosition: `${pos(i % sp.cols, sp.cols)} ${pos(Math.floor(i / sp.cols), sp.rows)}`,
   };

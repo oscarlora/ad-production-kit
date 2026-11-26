@@ -1,8 +1,9 @@
 'use client';
 // A video's frames as a strip of tiles (each the frame's center, cropped to 3:5) across the canvas, redrawn on resize.
-// Frames come from the library's sprite sheet when `sprites` is given ({ url, cols, rows, interval, dur }), else by
+// Frames come from the library's sprite sheets when `sprites` is given ({ urls, cols, rows, interval, dur }), else by
 // seeking `src` in the browser (one shared video per file). `from`/`to` (seconds of the source) show only that stretch; by default the whole video.
 import { useEffect, useRef } from 'react';
+import { spriteAt } from './Player.js';
 
 const sheets = new Map();
 const sheet = (url) => {
@@ -12,11 +13,14 @@ const sheet = (url) => {
 
 // { dur, frame(t) → [image, sx, sy, sw, sh] (a promise) }; null when it can't load.
 async function fromSheet(sp) {
-  const img = await sheet(sp.url);
-  const fw = img.naturalWidth / sp.cols, fh = img.naturalHeight / sp.rows, n = sp.cols * sp.rows;
+  await sheet(sp.urls[0]);
   return {
     dur: sp.dur,
-    frame: async (t) => { const i = Math.max(0, Math.min(n - 1, Math.round(t / (sp.interval || 1)))); return [img, (i % sp.cols) * fw, Math.floor(i / sp.cols) * fh, fw, fh]; },
+    frame: async (t) => {
+      const [s, i] = spriteAt(sp, Math.round(t / (sp.interval || 1))), img = await sheet(sp.urls[s]);
+      const fw = img.naturalWidth / sp.cols, fh = img.naturalHeight / sp.rows;
+      return [img, (i % sp.cols) * fw, Math.floor(i / sp.cols) * fh, fw, fh];
+    },
   };
 }
 // Frames are read by seeking a hidden video, one file open at a time across every strip, let go of once reading

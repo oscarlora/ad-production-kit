@@ -23,7 +23,7 @@ concrete scenes (a 3am clock). Write it to the ad folder's `concept.md`.
 Follow **write-copy** for voice and claims. Song rules:
 
 - **Length:** about 110–130 sung words gives a 2-minute mid-tempo song. Suno ignores "short" or a
-  BPM in the prompt: change the word count, or set a target with `--duration` (10–360 s).
+  BPM in the prompt: change the word count.
 - **One line = one shot**, every line easy to picture.
 - **The first line is the hook:** a person, an age, a moment ("I found a photo of me at thirty-nine").
 - **The product enters in someone's words** (a friend, a grandma), named once as brand + category.
@@ -35,12 +35,10 @@ Follow **write-copy** for voice and claims. Song rules:
       --prompt "heartfelt mid-tempo pop ballad, 100 BPM, intimate warm female alto vocal, piano and soft drums, strings lift at the final chorus, vocal on the first beat" \
       --out <ad>/music/song-suno.mp3
 
-Each run gives two takes and Suno's timing for every word. Cut the chosen one to the sung
-part and write the timings:
+Cut the chosen take to its sung part and time every lyric word (local Whisper on the take, laid
+onto the lyrics' own words, so a misheard word keeps the lyric's spelling):
 
     python3 tools/edit-song.py timing --take <ad>/music/song-suno.mp3 --lyrics <ad>/music/lyrics.txt --out <ad>/music/song-final.mp3
-
-Always use Suno's timings: transcribing singing mishears lines.
 
 ## 4. Look
 
@@ -82,7 +80,7 @@ sound.
 
    Let the last shot run to the end of the outro, slowed if needed. `check` the document for gaps
    and look at a `frames` sheet.
-2. Captions (rules in **caption-video**), timed from Suno's words:
+2. Captions (rules in **caption-video**), from the song's timing file:
 
        node tools/edit-video.mjs captions <ad>/edit.json --words <ad>/music/song-final.mp3.timing.json --max 4
 

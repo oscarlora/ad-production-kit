@@ -27,7 +27,8 @@ story) · faux (documents, UI, mockups) · abstract visualizations · photos · 
 kit). **Not exhaustive** — invent layers, or translate real ad formats found online into this
 toolkit.
 
-A layer counts as **one** however many sub-items it holds (three callouts, a five-row table).
+A layer counts as **one** however many sub-items it holds (three callouts, a five-row table). Arrows and callout
+lines start at the product they describe.
 
 **Style is per layer.** Default to one treatment for the whole concept (2D · 3D · claymation ·
 pop-art · night-vision · photo filter · cartoon · futuristic…); a layer may override it on purpose.
@@ -87,6 +88,7 @@ state the concrete choices (hex colors, fonts, hierarchy order, legibility treat
   photos, make overlays **social-organic** (native story-editor text, stickers, slightly imperfect
   placement) so the ad reads as a post, not a banner.
 - **Layers that explain** (charts, diagrams, timelines, tables) — few elements, clear labels,
-  generous spacing. If it needs study, simplify it.
+  generous spacing. If it needs study, simplify it. Panels in a sequence (before/after, a timeline) carry one label each,
+  on the picture; what they share (the time span, the body area) goes in the headline or the picture, not in extra tags.
 - **Assortment** — a variety or multi-pack shows the full set somewhere (the hero, an explaining
   graphic, the footer band), never a single unit.

@@ -17,22 +17,26 @@ import { join, relative, dirname, resolve } from 'node:path';
 import { loadEnv, inferWorkspace, inferBrand, brandDirFrom, catalogPaths, readRecord, mimeOf, parseArgs, isMedia, hashFile, usage, EDITING, readEditing, sessionId } from './lib/catalog.mjs';
 import { r2FromEnv, r2Public, PUBLIC_BUCKETS, MANIFEST } from './lib/r2.mjs';
 
+const IDLE_DAYS = 14; // push frees heavy files unused this long
+
 const HELP = `sync-brand.mjs — mirror a brand to/from its workspace's R2 bucket (path = the brand dir or any path under it)
 
   node tools/sync-brand.mjs --brands <workspace>                        list the brands in the bucket (Acme or workspaces/Acme)
   node tools/sync-brand.mjs --pull <brand dir> [--originals] [--force]  download changes (heavy files too with --originals);
                                                                         keeps local edits not pushed yet unless --force, and
                                                                         never touches an ad folder being edited
-  node tools/sync-brand.mjs --push <brand dir> [--originals] [--force]  upload changes and release this session's ad folders;
+  node tools/sync-brand.mjs --push <brand dir> [--originals] [--force]  upload changes and release this session's ad folders,
+                                                                        then free heavy files unused for ${IDLE_DAYS} days (--free);
                                                                         stops on someone's newer work, and leaves out ad
                                                                         folders another session is editing, unless --force.
                                                                         A path under the brand (e.g. one ad folder) pushes only
                                                                         it, and --force reaches no further
   node tools/sync-brand.mjs --remove <brand dir> <relpath>              delete a file or folder from the bucket that is gone
                                                                         here (renamed or deleted), e.g. outputs/<old ad folder>
-  node tools/sync-brand.mjs --free <brand dir> [--dry-run]             delete heavy files here whose exact copy is in the
-                                                                        bucket (never in an ad folder being edited); tools
-                                                                        and Studio fetch them back when needed
+  node tools/sync-brand.mjs --free <brand dir> [--days 14] [--dry-run] delete heavy files here whose exact copy is in the
+                                                                        bucket (never in an ad folder being edited); --days:
+                                                                        only those not opened or changed in that many days.
+                                                                        Tools and Studio fetch them back when needed
   node tools/sync-brand.mjs --presign <brand dir> <id|relpath> [--expires 3600]   presigned GET URL for an original
   node tools/sync-brand.mjs --status <brand dir>                        local vs cloud, one-line report`;
 
@@ -255,20 +259,22 @@ async function remove(path, ref) {
   console.log(`removed ${nfiles(gone.length)} under ${scope.show(rel)} from the bucket`);
 }
 
-// Deletes heavy files here that the bucket holds an exact copy of, outside ad folders being edited.
-async function free(path, dryRun) {
+// Deletes heavy files here that the bucket holds an exact copy of, outside ad folders being edited; with days, only
+// those not opened (atime) or changed (mtime) for that long.
+async function free(path, dryRun, days = 0) {
   const { r2, scopes } = requireR2(path, true);
   const scope = scopes[0], only = onlyFor(path, scope.dir), locks = editing(scope), remote = await remoteByRel(r2, scope);
   let n = 0, mb = 0, kept = 0;
   for (const f of selected(scope, true)) {
     const rel = relOf(scope.dir, f);
     if (!scope.heavy(rel) || !inside(only, rel) || under(locks, rel)) continue;
+    if (days) { const st = statSync(f); if (Date.now() - Math.max(st.atimeMs, st.mtimeMs) < days * 864e5) continue; }
     const o = remote.get(rel);
     if (!o || !(await sameContent(f, o))) { kept++; continue; }
     if (!dryRun) rmSync(f);
     n++; mb += o.size / 1e6;
   }
-  console.log(`${dryRun ? 'would free' : 'freed'} ${nfiles(n)} (${Math.round(mb)} MB)${kept ? ` · kept ${nfiles(kept)} not in the bucket as is (push --originals first)` : ''}`);
+  console.log(`${dryRun ? 'would free' : 'freed'} ${nfiles(n)} (${Math.round(mb)} MB)${days ? ` unused for ${days}+ days` : ''}${kept ? ` · kept ${nfiles(kept)} not in the bucket as is (push --originals first)` : ''}`);
 }
 
 async function presign(path, ref, expires) {
@@ -366,9 +372,9 @@ const dir = a.push || a.pull || a.presign || a.status || a.remove || a.free;
 const path = dir && dir !== true ? dir : a._[0] || null;
 if (!path) usage(HELP);
 if (a.pull) await pull(path, !!a.originals, !!a.force);
-else if (a.push) await push(path, !!a.originals, !!a.force);
+else if (a.push) { await push(path, !!a.originals, !!a.force); if (!requireR2(path).isPublic) await free(path, false, IDLE_DAYS); }
 else if (a.remove) await remove(path, a.remove === true ? a._[1] : a._[0]);
 else if (a.presign) await presign(path, a.presign === true ? a._[1] : a._[0], a.expires ? +a.expires : 3600);
 else if (a.status) await status(path);
-else if (a.free) await free(path, !!a['dry-run']);
+else if (a.free) await free(path, !!a['dry-run'], a.days ? +a.days : 0);
 else usage(HELP);

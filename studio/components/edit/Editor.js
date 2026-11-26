@@ -10,7 +10,7 @@ import { ORIGIN, compose, cutDoc, isBed, joint, moveStretch, r3, reframe, unstac
 import * as ops from '../../engine/ops.js';
 import { IcClock, IcCursor, IcDl, IcFilm, IcFolder, IcGear, IcPanelClose, IcPanelOpen, IcPause, IcPlay, IcQuote, IcShape, IcSound, IcType } from '../icons.js';
 import { Comments, Composer, commentNumbers } from '../workflow/parts.js';
-import { SafeZones, useZones, ZoneButton } from '../Player.js';
+import { SafeZones, sheetsOf, useZones, ZoneButton } from '../Player.js';
 import Inspector, { BrandColors, Pop, Settings } from './Inspector.js';
 import { InUse, Library, mediaSource } from './Library.js';
 import Timeline, { labelOf } from './Timeline.js';
@@ -168,7 +168,7 @@ export default function Editor({ ws, brand, ad, edit }) {
         const dur = rec?.file?.duration;
         const saved = rec && {
           dur,
-          sprites: rec.sprites && { ...rec.sprites, url: fileUrl(ws, brand, dir + rec.sprites.sheet), dur },
+          sprites: rec.sprites && { ...rec.sprites, urls: sheetsOf(rec.sprites).map((s) => fileUrl(ws, brand, dir + s)), dur },
           peaks: rec.file?.type === 'audio' ? fileUrl(ws, brand, `${dir}_catalog/peaks/${id}.json`) : null,
         };
         setLib((m) => ({ ...m, [src]: saved }));
@@ -810,7 +810,7 @@ export default function Editor({ ws, brand, ad, edit }) {
 
   return (
     <div className="ed" ref={rootRef} style={{ '--ar': W / H }}>
-      <div className="ed__main" data-panel={panel || undefined} style={panelW ? { '--panel-w': `${panelW}px` } : undefined}>
+      <div className="ed__main" data-panel={panel || undefined} data-wide={W > H || undefined} style={panelW ? { '--panel-w': `${panelW}px` } : undefined}>
         <div className="ed__view">
         {error && <button type="button" className="ed__error" title="Dismiss" onClick={() => setError('')}>{error}</button>}
         <div className="ed__stage" ref={stageRef} data-mode={mode} style={{ aspectRatio: `${W} / ${H}` }} onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp} role="img" aria-label="Preview: click or drag to leave a comment">

@@ -1,18 +1,18 @@
 ---
 name: generate-sfx
-description: Generate and add sound effects for video ads with Suno Sounds through tools/generate-sfx.mjs. Use when a scene needs clicks, impacts, whooshes, ambience, product sounds, interface sounds, or other timed audio cues.
+description: Generate and add sound effects for video ads with ElevenLabs through tools/generate-sfx.mjs. Use when a scene needs clicks, impacts, whooshes, ambience, product sounds, interface sounds, or other timed audio cues.
 ---
 
 # Generate SFX
 
-Look in the libraries first (**search-media**); otherwise generate with **Suno Sounds** via
-`tools/generate-sfx.mjs`.
+Look in the libraries first (**search-media**); otherwise generate with **ElevenLabs** via
+`tools/generate-sfx.mjs` (prompts up to 450 characters).
 
 ## Plan the cue
 
 One job per effect. Specify the source, action, texture, intensity, environment, length, and
 ending — the literal sound, not its emotional label. The length comes from the prompt (no flag);
-takes run 2 s or longer, so trim them in the edit.
+trim takes in the edit.
 
 Good: `One soft laptop-key click, close-miked, dry office room, no reverb, 0.3 seconds.`
 
@@ -29,7 +29,7 @@ node tools/generate-sfx.mjs \
   --out workspaces/<WS>/<Brand>/outputs/<ad>/sfx/cap-click-a.mp3
 ```
 
-Loops, tempo and key: `--help`. Listen for invented layers, excess reverb, an unclear transient, and an ending that can't be cut cleanly. Approved reusable sounds go into the brand's
+Listen for invented layers, excess reverb, an unclear transient, and an ending that can't be cut cleanly. Approved reusable sounds go into the brand's
 media library (**catalog-media**, `--generated`); one-off cues stay in the ad's folder.
 
 ## Place

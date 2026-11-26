@@ -22,7 +22,8 @@ One specific person an ad targets, grounded in `customers.md` and the market (`b
 
 | name | age | gender | awareness stage | physical pain | emotional pain | desired outcome | objection | status |
 
-- **name** — 2–4 word descriptor (`sugar-alternatives-seeker`)
+- **name** — 2–4 words naming who the person is, not just their problem or wish (`retired-woman`,
+  `busy-parent-label-reader`; never `sensitive-skin` or `wants-younger-skin`)
 - **age** — a specific number, no ranges
 - **gender** — female or male
 - **awareness stage** — the stage + short note ("solution aware, knows there are several double sit-stand strollers")

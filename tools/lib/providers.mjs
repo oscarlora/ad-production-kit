@@ -1,5 +1,5 @@
-// providers.mjs — the locked model list, kie.ai (the generation provider) with the optional sunra.ai
-// and Vercel AI Gateway fallbacks, per-workspace keys, reference hosting and saving results, shared by
+// providers.mjs — the locked model list, sunra.ai (the generation provider) with the optional Vercel
+// AI Gateway fallback, per-workspace keys, reference hosting and saving results, shared by
 // generate-*.mjs.
 //
 // Submit once: when a provider returns a task id, poll it to the end (a second submission is a second
@@ -8,39 +8,35 @@
 import { existsSync } from 'node:fs';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { basename, dirname, extname, join, relative, resolve } from 'node:path';
-import { brandDirFrom, extForMime, inferBrand, inferWorkspace, loadEnv, mimeOf, sleep, typeOf, wsKey } from './catalog.mjs';
+import { brandDirFrom, extForMime, inferBrand, inferWorkspace, loadEnv, mimeOf, sleep, wsKey } from './catalog.mjs';
 import { fetchMissing, r2FromEnv } from './r2.mjs';
 
-// The only models tools accept by name. kie = its model id (generate-*.mjs add the per-mode suffix);
-// sunra = the same model on sunra.ai (https://sunra.ai/models; tools add /<operation>) and gateway =
-// its AI Gateway id, each set only where that catalog carries it;
-// fallback = the model to switch to when this one can't do the job (only the user switches).
-// Request shapes and limits per model live in each tool, from the doc linked here.
+// The only models tools accept by name. sunra = its sunra.ai id (tools add /<operation>; doc = its page,
+// with the request shapes and limits each tool follows); gateway = its AI Gateway id, set only where
+// that catalog carries it (and only there does it run); fallback = the model to switch to when this
+// one can't do the job (only the user switches).
+const model = (kind, sunra, more = {}) => ({ kind, sunra, ...more, doc: `https://sunra.ai/models/${sunra}` });
 export const MODELS = {
-  'gpt-image-2.6':         { kind: 'image', kie: 'gpt-image-2-6/flare', sunra: 'openai/gpt-image-2.6-flare', gateway: 'openai/gpt-image-2.6-flare', fallback: 'nano-banana-2.1',
-    doc: 'https://docs.kie.ai/market/gpt/gpt-image-2-6-flare-text-to-image.md' }, // + -image-to-image.md
-  'nano-banana-2.1':       { kind: 'image', kie: 'nano-banana-2-1', sunra: 'google/gemini-nano-banana-2.1', gateway: 'google/gemini-nano-banana-2.1',
-    doc: 'https://docs.kie.ai/market/google/nanobanana-2-1.md' },
-  'seedance-2.5':          { kind: 'video', kie: 'bytedance/seedance-2-5', sunra: 'bytedance/seedance-2.5', gateway: 'bytedance/seedance-2.5',
-    doc: 'https://docs.kie.ai/market/bytedance/seedance-2-5.md' },
-  'gemini-omni-1.2-flash': { kind: 'video', kie: 'google/gemini-omni-flash-1-2', sunra: 'google/gemini-omni-1.2-flash', fallback: 'seedance-2.5',
-    doc: 'https://docs.kie.ai/market/google/gemini-omni-flash-1-2.md' },
-  'gemini-3.8-flash-tts':  { kind: 'speech', kie: 'google/gemini-3-8-flash-tts', sunra: 'google/gemini-3.8-flash-tts', gateway: 'google/gemini-3.8-flash-tts',
-    doc: 'https://docs.kie.ai/market/google/gemini-3-8-flash-tts.md' },
+  'gpt-image-2.6':         model('image', 'openai/gpt-image-2.6-flare', { gateway: 'openai/gpt-image-2.6-flare', fallback: 'nano-banana-2.1' }),
+  'nano-banana-2.1':       model('image', 'google/gemini-nano-banana-2.1', { gateway: 'google/gemini-nano-banana-2.1' }),
+  'seedance-2.5':          model('video', 'bytedance/seedance-2.5', { gateway: 'bytedance/seedance-2.5' }),
+  'gemini-omni-1.2-flash': model('video', 'google/gemini-omni-1.2-flash', { fallback: 'seedance-2.5' }),
+  'minimax-h3-max':        model('video', 'minimax/minimax-h3-max', { fallback: 'seedance-2.5' }),
+  'gemini-3.8-flash-tts':  model('speech', 'google/gemini-3.8-flash-tts', { gateway: 'google/gemini-3.8-flash-tts' }),
 };
 
 const modelNames = (kind) => Object.keys(MODELS).filter((m) => MODELS[m].kind === kind);
 const fallbackHint = (name) => (MODELS[name]?.fallback ? ` Fallback: --model ${MODELS[name].fallback} (ask the user first).` : '');
 
-// --model, or --unlisted-model: a raw kie id sent as-is with --model's request shape, unchecked.
+// --model, or --unlisted-model: a raw sunra id sent as-is with --model's request shape, unchecked.
 export function pickModel(args, kind, fallbackName) {
   const name = String(args.model || fallbackName);
   if (!MODELS[name] || MODELS[name].kind !== kind) throw userError(`--model must be ${modelNames(kind).join(' | ')} (got "${name}").`);
   const raw = args['unlisted-model'];
   if (!raw) return { name, ...MODELS[name] };
-  if (raw === true) throw userError('--unlisted-model needs a kie model id.');
-  console.error(`WARN: unlisted model ${raw} — sent to kie as-is with ${name}'s request shape; nothing is checked.`);
-  return { name: String(raw), kind, kie: String(raw), shape: name, unlisted: true };
+  if (raw === true) throw userError('--unlisted-model needs a sunra model id.');
+  console.error(`WARN: unlisted model ${raw} — sent to sunra as-is with ${name}'s request shape; nothing is checked.`);
+  return { name: String(raw), kind, sunra: String(raw), shape: name, unlisted: true };
 }
 
 // An error whose message is the whole story: errorText prints it without a stack.
@@ -54,8 +50,8 @@ const firstLine = (m) => String(m || '').replace(/\x1b\[[0-9;]*m/g, '').split('\
 export const errorText = (e) => (e?.quiet || /^Gateway/.test(e?.name || '') ? `${e.name && e.name !== 'Error' ? e.name + ': ' : ''}${e.message}` : e?.stack || String(e));
 
 // In fallback order.
-const PROVIDER_KEY = { kie: 'KIE_API_KEY', sunra: 'SUNRA_API_KEY', gateway: 'AI_GATEWAY_API_KEY' };
-const PROVIDER_NAME = { kie: 'kie', sunra: 'sunra', gateway: 'the AI Gateway' };
+const PROVIDER_KEY = { sunra: 'SUNRA_API_KEY', gateway: 'AI_GATEWAY_API_KEY' };
+const PROVIDER_NAME = { sunra: 'sunra', gateway: 'the AI Gateway' };
 
 // Only the inferred workspace's <WS>_* keys are used (no shared fallback). Sets the unprefixed names
 // the clients read; returns { W, keys } (key presence).
@@ -76,35 +72,32 @@ export const runHelp = (timeout, { num = 'Variations (default 1)', providers = '
   `  --num <n>                ${num}`,
   `  --timeout <seconds>      Max wait per task (default ${timeout})`,
   ...(unlisted ? [
-    "  --unlisted-model <id>    A kie model id outside the list, sent as-is with --model's request shape",
+    "  --unlisted-model <id>    A sunra model id outside the list, sent as-is with --model's request shape",
     "                           and no checks. Only with the user's yes",
   ] : []),
-  '  --provider <p>           kie | sunra | gateway: force one. By default kie; a request it rejects',
-  '                           before generating goes on to sunra.ai (<WS>_SUNRA_API_KEY), then the',
-  '                           AI Gateway (<WS>_AI_GATEWAY_API_KEY)',
+  '  --provider <p>           sunra | gateway: force one. By default sunra; a request it rejects before',
+  '                           generating goes on to the AI Gateway (<WS>_AI_GATEWAY_API_KEY)',
   ...(providers ? [`                           ${providers}`] : []),
 ].join('\n');
-export const envHelp = (from = '--out') => `Env: <WORKSPACE>_KIE_API_KEY (or _SUNRA_API_KEY alone); the workspace comes from ${from}.`;
+export const envHelp = (from = '--out') => `Env: <WORKSPACE>_SUNRA_API_KEY; the workspace comes from ${from}.`;
 
-// The providers that carry the model and whose key the workspace has, in PROVIDER_KEY's order; the
-// next one runs only on a pre-submit rejection. The Gateway is never first. `blocker` = why kie can't
-// take this request (checked locally, so nothing is uploaded); the other runners throw blocked(why).
-// --provider forces one. Returns { results, provider }.
+// sunra, then the AI Gateway when it carries the model and the workspace has its key; the Gateway runs
+// only on sunra's pre-submit rejection. `blocker` = why sunra can't take this request (checked locally,
+// so nothing is uploaded); the runners throw blocked(why). --provider forces one. Returns
+// { results, provider }.
 export async function runProviders({ entry, provider = 'auto', ws, blocker, ...run }) {
   const p = String(provider).toLowerCase();
   const names = Object.keys(PROVIDER_KEY);
   if (p !== 'auto' && !names.includes(p)) throw userError(`--provider must be ${names.join(' | ')} (got "${provider}").`);
-  const carries = (q) => run[q] && (q === 'kie' || entry[q]);
+  const carries = (q) => run[q] && entry[q];
   const keyed = (q) => process.env[PROVIDER_KEY[q]];
-  if (p !== 'auto') {
-    if (!carries(p)) throw userError(`${entry.name} isn't on ${PROVIDER_NAME[p]}.`);
-    if (!keyed(p)) throw userError(`Workspace ${ws} has no ${p} key. Add ${ws}_${PROVIDER_KEY[p]}=... to .env.`);
-  }
+  const first = p === 'auto' ? 'sunra' : p;
+  if (!carries(first)) throw userError(`${entry.name} isn't on ${PROVIDER_NAME[first]}.`);
+  if (!keyed(first)) throw userError(`Workspace ${ws} has no ${first} key. Add ${ws}_${PROVIDER_KEY[first]}=... to .env.`);
   const chain = p !== 'auto' ? [p] : names.filter((q) => carries(q) && keyed(q));
-  if (p === 'auto' && (!chain.length || chain[0] === 'gateway')) throw userError(`Workspace ${ws} has no kie key. Add ${ws}_KIE_API_KEY=... to .env.`);
   for (const [i, q] of chain.entries()) {
     try {
-      if (q === 'kie' && blocker) throw blocked(`${entry.name} on kie: ${blocker}.`);
+      if (q === 'sunra' && blocker) throw blocked(`${entry.name} on sunra: ${blocker}.`);
       return { results: await run[q](), provider: q };
     } catch (e) {
       if (!e?.preSubmit) throw e;
@@ -129,7 +122,7 @@ export async function retryTransient(submit) {
 }
 
 // ---------- Gateway ----------
-// Imported lazily so the kie path needs no npm install. Node's fetch drops a request after 5 min of
+// Imported lazily so the sunra path needs no npm install. Node's fetch drops a request after 5 min of
 // silence, too short for video renders, hence the undici agent. Call sites pass maxRetries: 0: an SDK
 // retry after a timeout is a second paid generation.
 export async function gatewayClient(apiKey, timeoutSec = 1800) {
@@ -152,7 +145,7 @@ export function logGatewayWarnings(warnings) {
 }
 
 // A local reference as a public URL for the Gateway: a 1-hour signed R2 URL (uploaded first if R2
-// doesn't have it), or, for a workspace without R2, kie's or sunra's file hosting.
+// doesn't have it), or, for a workspace without R2, sunra's file hosting.
 export async function presignRef(refPath, contextPath) {
   if (/^https?:\/\//i.test(refPath)) return refPath;
   const abs = resolve(refPath);
@@ -162,9 +155,8 @@ export async function presignRef(refPath, contextPath) {
   const brand = inferBrand(brandDir);
   const r2 = workspace && r2FromEnv(loadEnv(), workspace);
   if (!r2) {
-    if (process.env.KIE_API_KEY) return kieUpload(abs);
     if (process.env.SUNRA_API_KEY) return sunraUpload(abs);
-    throw userError(`Local references need a public URL: add R2 or a kie key for workspace ${workspace || '?'}, or pass an https URL.`);
+    throw userError(`Local references need a public URL: add R2 or a sunra key for workspace ${workspace || '?'}, or pass an https URL.`);
   }
   const rel = relative(brandDir, abs).replace(/\\/g, '/');
   if (!brand || rel.startsWith('../') || rel === '..')
@@ -179,18 +171,8 @@ export async function presignRef(refPath, contextPath) {
   return url;
 }
 
-// ---------- kie.ai ----------
-// Every call is HTTP 200 with a body `code` (200 = ok); results: GET /api/v1/jobs/recordInfo
-// (https://docs.kie.ai/market/common/get-task-detail.md). Results are kept 14 days, uploads 24 hours.
-export async function kie(path, { base = 'https://api.kie.ai', ...opts } = {}) {
-  const res = await fetch(base + path, { ...opts, headers: { Authorization: `Bearer ${process.env.KIE_API_KEY}`, ...opts.headers } });
-  const json = await res.json().catch(() => ({}));
-  if (!res.ok) throw userError(`${path} -> HTTP ${res.status} ${JSON.stringify(json)}`);
-  return json;
-}
-
-// One at a time, so the hosted URLs keep the refs' order. upload = kieUpload or sunraUpload.
-export async function uploadAll(refs, upload = kieUpload) {
+// One at a time, so the hosted URLs keep the refs' order.
+export async function uploadAll(refs, upload = sunraUpload) {
   const urls = [];
   for (const r of refs) urls.push(await upload(r));
   return urls;
@@ -203,47 +185,6 @@ async function localRef(refPath) {
   await fetchMissing(abs);
   if (!existsSync(abs)) throw userError(`reference not found: ${refPath}`);
   return abs;
-}
-
-// https://docs.kie.ai/file-upload-api/upload-file-stream.md
-export async function kieUpload(refPath) {
-  const abs = await localRef(refPath);
-  if (!abs) return refPath;
-  const fd = new FormData();
-  fd.append('file', new Blob([await readFile(abs)], { type: mimeOf(abs) }), basename(abs));
-  fd.append('uploadPath', `${{ image: 'images', video: 'videos' }[typeOf(abs)] || 'audio'}/ad-production-kit`);
-  const json = await kie('/api/file-stream-upload', { method: 'POST', body: fd, base: 'https://kieai.redpandaai.co' });
-  const url = json?.data?.downloadUrl;
-  if (!url) throw new Error(`upload failed for ${refPath}: ${JSON.stringify(json)}`);
-  console.error(`uploaded  ${basename(abs)} -> ${url}`);
-  return url;
-}
-
-// A createTask code other than 200 means no task was made (nothing billed): a pre-submit rejection,
-// retried on 5xx and 429. pick(record, taskId) = the results of a successful task (default: its URLs).
-export const kieUrls = (d) => JSON.parse(d.resultJson || '{}').resultUrls;
-export async function kieJob(model, input, timeoutSec, { pollMs = 5000, pick = kieUrls } = {}) {
-  const taskId = await retryTransient(async () => {
-    const json = await kie('/api/v1/jobs/createTask', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ model, input }) });
-    if (json?.code !== 200 || !json?.data?.taskId)
-      throw Object.assign(preSubmit(userError(`kie rejected ${model} before generating: ${json?.msg || JSON.stringify(json)} (code ${json?.code})`)), { fatal: !(json?.code === 429 || json?.code >= 500) });
-    return json.data.taskId;
-  });
-  console.error(`task      ${model} -> ${taskId}`);
-  const deadline = Date.now() + timeoutSec * 1000;
-  for (;;) {
-    const d = (await kie(`/api/v1/jobs/recordInfo?taskId=${encodeURIComponent(taskId)}`))?.data || {};
-    if (d.state === 'success') {
-      const results = pick(d, taskId) || [];
-      if (!results.length) throw new Error(`task ${taskId} succeeded with no results`);
-      console.error(`done      ${taskId}${d.creditsConsumed != null ? `  ${d.creditsConsumed} credits` : ''}`);
-      return results;
-    }
-    if (d.state === 'fail') throw userError(`task ${taskId} failed: ${d.failMsg || 'unknown'}${d.failCode ? ` (failCode ${d.failCode})` : ''}`);
-    if (Date.now() > deadline) throw new Error(`task ${taskId} timed out after ${timeoutSec}s (state=${d.state}); it may still finish and bill — check kie's logs before resubmitting`);
-    console.error(`  ${taskId} ${d.state || 'pending'}${d.progress ? ` ${d.progress}%` : ''}`);
-    await sleep(pollMs);
-  }
 }
 
 // ---------- sunra.ai ----------
@@ -310,7 +251,7 @@ export async function sunraJob(path, input, timeoutSec, { pollMs = 5000 } = {}) 
   }
 }
 
-// n calls of fn at once (one per variation), flattened: kie returns a list per task.
+// n calls of fn at once (one per variation), flattened: a task may return a list.
 export const times = async (n, fn) => (await Promise.all(Array.from({ length: n }, fn))).flat();
 
 // ---------- saving results ----------
@@ -337,7 +278,7 @@ export async function downloadTo(url, outPath, { fallbackExt, transform = (b) =>
   return writeAs(outPath, ext || fallbackExt, transform(bytes));
 }
 
-// Results are URLs (kie) or { bytes, mediaType | ext } (Gateway). Prints "Saved: <path>" per file.
+// Results are URLs (sunra) or { bytes, mediaType | ext } (Gateway). Prints "Saved: <path>" per file.
 export async function saveResults(results, out, { fallbackExt, transform = (b) => b } = {}) {
   const saved = [];
   for (const [i, r] of results.entries()) {

@@ -11,7 +11,7 @@
 //
 // Derivatives (keyed by id, under _catalog/):
 //   image → thumbs/<id>.jpg (~400px)  proxies/<id>.jpg (~1536px, what Gemini analyzes)
-//   video → thumbs/<id>.jpg (poster)  keyframes/<id>_NN.jpg (one per scene)  sprites/<id>.jpg
+//   video → thumbs/<id>.jpg (poster)  keyframes/<id>_NN.jpg (one per scene)  sprites/<id>_N.jpg (every 10th frame)
 //   audio → peaks/<id>.json (waveform)
 import { statSync, writeFileSync, existsSync, copyFileSync, readdirSync, readFileSync, mkdirSync, mkdtempSync, rmSync, renameSync, constants } from 'node:fs';
 import { join, basename, extname, relative, resolve, sep } from 'node:path';
@@ -70,10 +70,12 @@ export function videoMeta(file) {
   const flag = (v.side_data_list || []).find((d) => d.rotation != null)?.rotation ?? -(+v.tags?.rotate || 0);
   const rot = ((-flag % 360) + 360) % 360; // clockwise turn needed for display
   const turned = rot === 90 || rot === 270, exact = +p.format?.duration || 0;
+  const [num, den] = String(v.avg_frame_rate || '').split('/').map(Number);
   return {
     width: +(turned ? v.height : v.width) || 0, height: +(turned ? v.width : v.height) || 0,
     duration: exact ? round(exact, 1) : null, exact, rot, pixFmt: v.pix_fmt, codedW: +v.width || 0, codedH: +v.height || 0,
     hasAudio: (p.streams || []).some((s) => s.codec_type === 'audio'),
+    fps: num && den ? num / den : null,
   };
 }
 
@@ -84,8 +86,8 @@ const SHORT = (px) => `scale='if(gt(iw,ih),-2,min(${px},iw))':'if(gt(iw,ih),min(
 const DOWNLOAD = { yuv420p: 'nv12', yuvj420p: 'nv12', nv12: 'nv12', yuv420p10le: 'p010le', p010le: 'p010le' };
 const TURN = { 90: ',transpose=clock', 180: ',hflip,vflip', 270: ',transpose=cclock' };
 
-// One decode, every derivative asked for: { scenes } → cut times; { sprite: { path, interval, frameH } }
-// → a 10×10 sheet; { work } → work/picture.mp4 (silent proxy) + work/track.mp3 (mono 16 kHz).
+// One decode, every derivative asked for: { scenes } → cut times; { sprite: { path, interval, frameH, rows } }
+// → sheets of 10 × rows frames (path has %d: 1, 2…); { work } → work/picture.mp4 (silent proxy) + work/track.mp3 (mono 16 kHz).
 // Tries VideoToolbox decode + scale, then hardware decode only, then all software.
 // Returns { cuts, proxy, track } (null = not made).
 export async function videoPass(file, meta, { scenes = false, sprite = null, work = null, rung = 0 }) {
@@ -97,7 +99,7 @@ export async function videoPass(file, meta, { scenes = false, sprite = null, wor
     const outs = []; // [filter chain from the base-scaled frames, output args]
     rungs.forEach(([px, f, crf], i) => outs.push([`fps=${f ?? (meta.exact > 90 ? 1 : 2)}${px < base ? `,${SHORT(px)}` : ''}`,
       ['-an', '-c:v', 'libx264', '-preset', 'veryfast', '-crf', String(crf), '-pix_fmt', 'yuv420p', '-movflags', '+faststart', join(tmp, `p${i}.mp4`)]]));
-    if (sprite) outs.push([`fps=1/${sprite.interval},scale=192:${sprite.frameH},tile=10x10`, ['-frames:v', '1', sprite.path]]);
+    if (sprite) outs.push([`fps=1/${sprite.interval},scale=192:${sprite.frameH},tile=10x${sprite.rows}`, ['-start_number', '1', sprite.path]]);
     if (scenes) outs.push(["select='eq(n,0)+gt(scene,0.3)',metadata=print:file=scenes.txt", ['-f', 'null', '-']]); // frame 0 keeps the sink fed (no cut at 0 survives MIN_SCENE)
     const audio = work && rung === 0 && meta.hasAudio ? ['-map', '0:a:0', '-vn', '-af', 'aresample=async=1:first_pts=0', '-ac', '1', '-ar', '16000', '-b:a', '32k', join(tmp, 'track.mp3')] : [];
     const graph = (pre) => `[0:v]${pre}${outs.length > 1 ? `,split=${outs.length}${outs.map((_, i) => `[s${i}]`).join('')};` : '[s0];'}`
@@ -152,13 +154,34 @@ function sceneBounds(file, passCuts, duration) {
   if (duration) bounds.push(duration);
   return bounds;
 }
+// Every 10th frame, for scrubbing and for describing the clip from its sheets: 10 across and as many rows as keep a
+// sheet within ~2048 px (models see images shrunk to ~2000 px, so taller sheets lose detail); past MAX_SHEETS, spread
+// wider. spec: what videoPass makes; done(): the record's sprites once it has.
+function spriteSheets(paths, id, meta) {
+  const frameH = Math.round(192 * (meta.height / meta.width || 0.5625));
+  const cols = 10, rows = Math.max(1, Math.floor(2048 / frameH)), MAX_SHEETS = 10;
+  const interval = Math.max(10 / (meta.fps || 30), (meta.duration || 0) / (cols * rows * MAX_SHEETS));
+  const mine = () => readdirSync(paths.sprites).filter((f) => f === `${id}.jpg` || new RegExp(`^${id}_\\d+\\.jpg$`).test(f));
+  for (const f of mine()) rmSync(join(paths.sprites, f));
+  return {
+    spec: { path: join(paths.sprites, `${id}_%d.jpg`), interval, frameH, rows },
+    done: () => {
+      const sheets = mine().sort((a, b) => a.length - b.length || a.localeCompare(b)).map((f) => `_catalog/sprites/${f}`);
+      return sheets.length ? { sheets, cols, rows, interval: round(interval, 4), frameW: 192, frameH } : null;
+    },
+  };
+}
+// A cataloged video's sheets made again (older records have one 10×10 sheet): its record's new sprites.
+export async function remakeSheets(file, paths, id) {
+  const meta = videoMeta(file), sp = spriteSheets(paths, id, meta);
+  await heavy(() => videoPass(file, meta, { sprite: sp.spec }));
+  return sp.done();
+}
 async function videoDerivatives(file, paths, id, meta, work) {
   const dur = meta.duration || 0;
   grab(file, Math.min(1, dur / 10), ['-vf', 'scale=400:-1', join(paths.thumbs, `${id}.jpg`)]);
-  const cols = 10, rows = 10;
-  const interval = dur ? Math.max(0.25, dur / (cols * rows)) : 1; // sample across the whole clip; floor avoids absurd fps on very short ones
-  const sheet = join(paths.sprites, `${id}.jpg`), frameH = Math.round(192 * (meta.height / meta.width || 0.5625));
-  const pass = await heavy(() => videoPass(file, meta, { scenes: true, sprite: { path: sheet, interval, frameH }, work }));
+  const sp = spriteSheets(paths, id, meta);
+  const pass = await heavy(() => videoPass(file, meta, { scenes: true, sprite: sp.spec, work }));
   // scenes → one keyframe each
   const cuts = sceneBounds(file, pass.cuts, dur);
   const scenes = [];
@@ -169,8 +192,7 @@ async function videoDerivatives(file, paths, id, meta, work) {
     grab(file, mid, ['-vf', 'scale=1536:-1', kf]);
     if (existsSync(kf)) scenes.push({ start: round(start, 1), end: round(end, 1), keyframe: `_catalog/keyframes/${basename(kf)}`, description: '' });
   }
-  const sprites = existsSync(sheet) ? { sheet: `_catalog/sprites/${id}.jpg`, cols, rows, interval: round(interval, 1), frameW: 192, frameH } : null;
-  return { scenes, sprites };
+  return { scenes, sprites: sp.done() };
 }
 // ~400 max-amplitude samples from low-rate PCM.
 function audioPeaks(file, paths, id) {

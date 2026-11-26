@@ -114,6 +114,56 @@ export function mgKit() {
       ctx.restore();
     },
 
+    // ---- hand-drawn line art ----
+    // The drawing's frame for line boil and motion "on twos": changes `rate` times a second.
+    boil: (t, rate = 12) => Math.floor(t * rate),
+    // A smooth curve through pts (Catmull-Rom), filled and outlined in ink. Each point is nudged up to
+    // `jitter` px, the nudges changing with `step` (boil), so a still drawing breathes like a hand-drawn one.
+    // o: { fill, closed = true, w = lw, jitter = 0, step = 0, seed = 0, stroke = ink, tension = 0.5 }
+    sketch(ctx, pts, o = {}) {
+      const { fill, closed = true, w = lw, jitter = 0, step = 0, seed = 0, stroke = ink, tension = 0.5 } = o;
+      const q = pts.map(([x, y], i) => jitter ? [x + (rand(seed + i * 7.1 + step * 31.7) - 0.5) * 2 * jitter, y + (rand(seed + i * 5.3 + step * 17.9 + 3) - 0.5) * 2 * jitter] : [x, y]);
+      const n = q.length, at = (i) => (closed ? q[(i + n) % n] : q[Math.max(0, Math.min(n - 1, i))]);
+      ctx.beginPath(); ctx.moveTo(...q[0]);
+      for (let i = 0; i < (closed ? n : n - 1); i++) {
+        const p0 = at(i - 1), p1 = at(i), p2 = at(i + 1), p3 = at(i + 2), k = tension / 3;
+        ctx.bezierCurveTo(p1[0] + (p2[0] - p0[0]) * k, p1[1] + (p2[1] - p0[1]) * k, p2[0] - (p3[0] - p1[0]) * k, p2[1] - (p3[1] - p1[1]) * k, p2[0], p2[1]);
+      }
+      if (closed) ctx.closePath();
+      if (fill && closed) { ctx.fillStyle = fill; ctx.fill(); }
+      if (w) { ctx.lineWidth = w; ctx.strokeStyle = stroke; ctx.lineJoin = ctx.lineCap = 'round'; ctx.stroke(); }
+    },
+    // Wavy parallel lines (knit ribs, wood grain, hair strands) inside region(), which traces a path to clip by.
+    // o: { box: [x0, y0, x1, y1], gap = 14, dir = 'v', amp = 3, wave = 18, color, w = 2, seed = 0 }
+    hatch(ctx, region, o) {
+      const { box: [x0, y0, x1, y1], gap = 14, dir = 'v', amp = 3, wave = 18, color = ink, w = 2, seed = 0 } = o;
+      ctx.save(); ctx.beginPath(); region(); ctx.clip();
+      ctx.strokeStyle = color; ctx.lineWidth = w; ctx.lineCap = 'round';
+      const [a0, a1, b0, b1] = dir === 'v' ? [x0, x1, y0, y1] : [y0, y1, x0, x1];
+      for (let a = a0 + gap / 2, i = 0; a < a1; a += gap, i++) {
+        ctx.beginPath();
+        for (let b = b0; b <= b1 + wave / 2; b += wave / 4) {
+          const off = Math.sin(b / wave * Math.PI * 2 + i * 1.3 + seed) * amp, pa = a + off;
+          dir === 'v' ? ctx.lineTo(pa, b) : ctx.lineTo(b, pa);
+        }
+        ctx.stroke();
+      }
+      ctx.restore();
+    },
+    // Two-bone reach: the elbow (or knee) of a limb from a to b with segment lengths l1, l2; bend ±1 picks the side.
+    reach(a, b, l1, l2, bend = 1) {
+      const dx = b[0] - a[0], dy = b[1] - a[1], d = Math.min(Math.hypot(dx, dy), l1 + l2 - 0.01);
+      const ang = Math.atan2(dy, dx), cos = (l1 * l1 + d * d - l2 * l2) / (2 * l1 * d);
+      const t = ang - bend * Math.acos(Math.max(-1, Math.min(1, cos)));
+      return [a[0] + Math.cos(t) * l1, a[1] + Math.sin(t) * l1];
+    },
+    // Paper grain: n faint specks over w × h, fixed (seeded) so it never crawls.
+    grain(ctx, w, h, { n = 900, color = '#000000', alpha = 0.035, seed = 1 } = {}) {
+      ctx.save(); ctx.globalAlpha *= alpha; ctx.fillStyle = color;
+      for (let i = 0; i < n; i++) ctx.fillRect(rand(seed + i) * w, rand(seed + i + 0.5) * h, 1 + rand(i * 3.1) * 2.5, 1 + rand(i * 4.7) * 2.5);
+      ctx.restore();
+    },
+
     // ---- effects ----
     // Four-point stars bursting out of (x, y) from time a.
     sparkles(ctx, x, y, u, a, r = 160, color = '#FFC94A') {

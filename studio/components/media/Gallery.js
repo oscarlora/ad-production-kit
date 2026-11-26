@@ -1,12 +1,14 @@
 'use client';
 // The media library: masonry grid, filter bar, multi-select actions, video scrub, audio waves, and the viewer.
 // With `swipe`, the Swipe page: only the swipe items (ads to replicate), each with the ads made from it.
+// `?ids=00012,00045` shows just those assets (swipe items too), in that order: how the agent shows a search's picks.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { apiBase, getJson, mediaPath, mediaUrl, openFile } from '../../lib/client/api.js';
 import { clock } from '../../lib/client/format.js';
 import { masonry, useBrandData, useColumns } from '../../lib/client/hooks.js';
 import { BarSelect, Bars, LoadError, SORTS } from '../BrandPage.js';
 import { IcCopy, IcDl, IcFile, IcFolder, IcFrame, IcFull, IcLink, IcSpark, IcUser } from '../icons.js';
+import { sheetsOf } from '../Player.js';
 import Thumb from '../Thumb.js';
 import Wave from '../Wave.js';
 import MediaViewer from './MediaViewer.js';
@@ -27,6 +29,7 @@ function matches(r, filters) {
     const q = filters.q.toLowerCase();
     const hay = [
       r.file?.name,
+      (r.tags || []).join(' '),
       (r.products || []).join(' '),
       (r.people || []).join(' '),
       r.analysis,
@@ -40,7 +43,7 @@ function matches(r, filters) {
 
 function Card({ ws, brand, rec, selected, onToggleSel, onOpen, actions, label }) {
   const t = rec.file?.type;
-  const sprites = t === 'video' && rec.sprites && { ...rec.sprites, url: mediaUrl(ws, brand, rec.sprites.sheet) };
+  const sprites = t === 'video' && rec.sprites && { ...rec.sprites, urls: sheetsOf(rec.sprites).map((s) => mediaUrl(ws, brand, s)) };
   const pills = [
     ['Open full screen', IcFull, onOpen],
     ['Use as reference', IcLink, () => actions.copyRef([rec.id])],
@@ -79,6 +82,17 @@ export default function Gallery({ ws, brand, swipe = false }) {
   const [sideOpen, setSideOpen] = useState(true);
   const [toastMsg, setToastMsg] = useState('');
   const toastTimer = useRef(null);
+  const [ids, setIds] = useState(null);
+  useEffect(() => {
+    const v = new URLSearchParams(window.location.search).get('ids');
+    if (v) setIds(v.split(',').map((x) => x.trim()).filter(Boolean));
+  }, []);
+  const showAll = () => {
+    const u = new URL(window.location.href);
+    u.searchParams.delete('ids');
+    window.history.replaceState(null, '', u);
+    setIds(null);
+  };
 
   const toast = useCallback((m) => {
     setToastMsg(m);
@@ -88,13 +102,18 @@ export default function Gallery({ ws, brand, swipe = false }) {
 
   useEffect(() => () => clearTimeout(toastTimer.current), []);
 
-  const records = useMemo(() => (data?.records || []).filter((r) => !!r.swipe === swipe), [data, swipe]);
+  const records = useMemo(() => {
+    const all = data?.records || [];
+    if (!ids) return all.filter((r) => !!r.swipe === swipe);
+    const byId = new Map(all.map((r) => [r.id, r]));
+    return ids.map((id) => byId.get(id)).filter(Boolean);
+  }, [data, swipe, ids]);
   const madeFrom = data?.swipedBy || {};
   const view = useMemo(() => {
     const v = records.filter((r) => matches(r, filters));
-    v.sort((a, b) => (filters.sort === 'old' ? String(a.id).localeCompare(String(b.id)) : String(b.id).localeCompare(String(a.id))));
+    if (!ids) v.sort((a, b) => (filters.sort === 'old' ? String(a.id).localeCompare(String(b.id)) : String(b.id).localeCompare(String(a.id))));
     return v;
-  }, [records, filters]);
+  }, [records, filters, ids]);
 
   const persons = useMemo(() => {
     const s = new Set();
@@ -154,7 +173,7 @@ export default function Gallery({ ws, brand, swipe = false }) {
   return (
     <div>
       <Bars
-        ws={ws} brand={brand} current={swipe ? 'swipe' : 'media'} count={data ? `${view.length} of ${records.length} ${swipe ? 'swipe items' : 'assets'}` : 'Loading'} updatedAt={updatedAt}
+        ws={ws} brand={brand} current={swipe ? 'swipe' : 'media'} count={data ? (ids ? `${view.length} picked` : `${view.length} of ${records.length} ${swipe ? 'swipe items' : 'assets'}`) : 'Loading'} updatedAt={updatedAt}
         search={sel.size === 0 && <input className="input bar__search" placeholder={swipe ? 'Search swipe' : 'Search media'} aria-label={swipe ? 'Search swipe' : 'Search media'} value={filters.q} onChange={(e) => setF('q', e.target.value)} />}
       >
         {sel.size > 0 ? (
@@ -171,7 +190,7 @@ export default function Gallery({ ws, brand, swipe = false }) {
             <BarSelect label="Source" icon={IcSpark} value={filters.source} onChange={(v) => setF('source', v)} options={[['', 'Any source'], ['link', 'Link'], ['upload', 'Upload'], ['generated', 'Generated']]} />
             <BarSelect label="Person" icon={IcUser} value={filters.person} onChange={(v) => setF('person', v)} options={[['', 'Anyone'], ['?', 'Unidentified'], ...persons.map((p) => [p, p])]} />
             <BarSelect label="Ratio" icon={IcFrame} value={filters.orientation} onChange={(v) => setF('orientation', v)} options={[['', 'Any ratio'], ['portrait', 'Portrait'], ['landscape', 'Landscape'], ['square', 'Square']]} />
-            <BarSelect label="Sort" value={filters.sort} onChange={(v) => setF('sort', v)} options={SORTS} />
+            {ids ? <button type="button" className="btn" onClick={showAll}>Show all</button> : <BarSelect label="Sort" value={filters.sort} onChange={(v) => setF('sort', v)} options={SORTS} />}
           </>
         )}
       </Bars>

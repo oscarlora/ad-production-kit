@@ -12,6 +12,7 @@
 // settings they all have show, "Mixed" where their values differ.
 // Settings shows the edit's own (the side panel's tab): its frame size, background, frame rate and loudness.
 import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { EQ_BANDS } from '../../engine/audio.js';
 import { clipType, endOf, keyed } from '../../engine/doc.js';
 import * as ops from '../../engine/ops.js';
 import { getJson } from '../../lib/client/api.js';
@@ -491,6 +492,20 @@ export default function Inspector({ clip: c, line, name, all, looks, onLooks, W,
         <Sec title="Volume">
           {every((x) => x.type === 'video') && <button type="button" className="btn btn--mini btn--icon" aria-pressed={!!c.mute} aria-label={c.mute ? 'Unmute' : 'Mute'} title={c.mute ? 'Unmute' : 'Mute'} onClick={() => set('mute')(c.mute ? null : true)}>{c.mute ? <IcMute /> : <IcSound />}</button>}
           {!c.mute && <Num k="Level" unit="dB" {...mix((x) => x.volume)} dflt={0} min={-60} max={24} onSet={set('volume')} />}
+        </Sec>
+      )}
+      {media && (
+        <Sec title="Voice" set={some((x) => x.eq || x.compress || x.room)} onClear={() => edit((d, ref) => { for (const k of ['eq', 'compress', 'room']) ops.set(d, ref, k, null); })}>
+          <div className="chips insp__wide">
+            <button type="button" className="chip" aria-pressed={every((x) => !!x.compress)} title="Light compression, as a phone's recording has" onClick={() => set('compress')(every((x) => x.compress) ? null : true)}>Compress</button>
+            {count === 1 && <button type="button" className="chip" aria-pressed={!!c.eq} title="Ten bands from 100 Hz to 8 kHz" onClick={() => set('eq')(c.eq ? null : EQ_BANDS.map((f) => [f, 0]))}>EQ</button>}
+          </div>
+          <Num k="Room" unit="s" {...mix((x) => x.room?.decay)} dflt={0} step={0.05} min={0} max={2} onSet={(v, live) => edit((d, ref) => ops.set(d, ref, 'room', v ? { wet: -17, ...ops.get(d, ref).room, decay: v } : null), live)} />
+          {some((x) => x.room) && <Num k="Echo" unit="dB" {...mix((x) => x.room?.wet)} dflt={-17} min={-40} max={0} onSet={set('room.wet')} />}
+          {count === 1 && (c.eq || []).map(([f, g], i) => (
+            <Num key={f} k={f < 1000 ? `${f} Hz` : `${Math.round(f / 100) / 10}k`} unit="dB" v={g} dflt={0} step={0.5} min={-24} max={12}
+              onSet={(v, live) => edit((d, ref) => { const x = ops.get(d, ref); x.eq = x.eq.map((b, j) => (j === i ? [b[0], v ?? 0, ...b.slice(2)] : b)); }, live)} />
+          ))}
         </Sec>
       )}
       {every((x) => x.type === 'audio') && (

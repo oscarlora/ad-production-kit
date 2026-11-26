@@ -173,6 +173,7 @@ export function r2Public(env, workspace) {
 // Brand files missing here (a light pull, or sync-brand --free) download from their workspace's bucket when a
 // tool needs them; anything else, or a workspace without a bucket, is left as it is.
 export async function fetchMissing(paths) {
+  const gone = []; // missing here and confirmed missing in the bucket (or no bucket)
   for (const p of [paths].flat().filter(Boolean)) {
     const abs = resolve(String(p));
     if (/^https?:\/\//i.test(String(p)) || existsSync(abs)) continue;
@@ -181,10 +182,12 @@ export async function fetchMissing(paths) {
     if (!/^(inputs|outputs)\//.test(rel || '')) continue;
     const env = loadEnv(), ws = inferWorkspace(abs);
     const r2 = r2FromEnv(env, ws) || r2Public(env, ws);
-    const buf = r2 && await r2.get(`${brand}/${rel}`).catch(() => null);
+    const buf = r2 ? await r2.get(`${brand}/${rel}`).catch(() => undefined) : null; // null: the bucket has no such file
+    if (buf === null) gone.push(abs);
     if (!buf) continue;
     mkdirSync(dirname(abs), { recursive: true });
     writeFileSync(abs, buf);
     console.error(`downloaded ${basename(abs)} from the cloud`);
   }
+  return gone;
 }

@@ -1,70 +1,46 @@
-// analyze.mjs — the media catalog's JSON calls: Gemini 3.6 Flash on kie.ai (<WS>_KIE_API_KEY), media
-// sent inline. When kie still fails after its retries (or the workspace has no kie key), that one call
-// goes to the same model on sunra.ai (<WS>_SUNRA_API_KEY), then to Gemini Flash Lite on the Vercel AI
-// Gateway (<WS>_AI_GATEWAY_API_KEY).
+// analyze.mjs — the media catalog's JSON calls: Gemini 3.6 Flash on sunra.ai (<WS>_SUNRA_API_KEY), media
+// sent inline. When sunra still fails after its retries, that one call goes to Gemini Flash Lite on the
+// Vercel AI Gateway (<WS>_AI_GATEWAY_API_KEY).
 import { readFileSync } from 'node:fs';
-import { loadEnv, inferWorkspace, sleep, wsKey } from './catalog.mjs';
+import { inferWorkspace, sleep, wsKey } from './catalog.mjs';
 import { PUBLIC_BUCKETS } from './r2.mjs';
 import { gatewayClient } from './providers.mjs';
 
 export const ANALYSIS_MODEL = 'gemini-3-6-flash';
 const SUNRA_MODEL = 'google/gemini-3.6-flash';
 const FALLBACK_MODEL = 'google/gemini-3.1-flash-lite';
-// Media travels inline (base64, +33%); kie rejects bodies over 30 MB (sunra 64 MB) and ignores file links.
+// Media travels inline (base64, +33%); sunra rejects bodies over 64 MB.
 export const INLINE_MAX = 14 * 1024 * 1024;
 
-// This process's spend: kie credits (1 credit ≈ $0.005), sunra calls (billed per token, shown in its
-// dashboard) and Gateway fallback USD.
-export const spend = { credits: 0, sunra: 0, usd: 0 };
-export const spendText = () => `${spend.credits.toFixed(2)} kie credits${spend.sunra ? ` + ${spend.sunra} sunra calls` : ''}${spend.usd ? ` + $${spend.usd.toFixed(4)} AI Gateway` : ''}`;
+// This process's spend: sunra calls (billed per token, shown in its dashboard) and Gateway fallback USD.
+export const spend = { sunra: 0, usd: 0 };
+export const spendText = () => `${spend.sunra} sunra calls${spend.usd ? ` + $${spend.usd.toFixed(4)} AI Gateway` : ''}`;
 
-// A public workspace (the shared library) borrows any workspace's key when it has none of its own.
-function keyFor(anyPath, suffix) {
-  const ws = inferWorkspace(anyPath);
-  const own = (ws && wsKey(ws, suffix)) || '';
-  if (own || !PUBLIC_BUCKETS[ws]) return own;
-  return Object.entries({ ...loadEnv(), ...process.env }).find(([k, v]) => k.endsWith(`_${suffix}`) && v)?.[1] || '';
+// A public workspace (the shared library) has no keys of its own: it pays with ADPK_KEYS_FROM's, set on the user's yes.
+const payerOf = (anyPath) => { const ws = inferWorkspace(anyPath); return PUBLIC_BUCKETS[ws] ? process.env.ADPK_KEYS_FROM : ws; };
+const keyFor = (payer, suffix) => (payer && wsKey(payer, suffix)) || '';
+export function analysisKeys(anyPath) {
+  const p = payerOf(anyPath);
+  return { sunra: keyFor(p, 'SUNRA_API_KEY'), gateway: keyFor(p, 'AI_GATEWAY_API_KEY') };
 }
-export const analysisKeys = (anyPath) => ({ kie: keyFor(anyPath, 'KIE_API_KEY'), sunra: keyFor(anyPath, 'SUNRA_API_KEY'), gateway: keyFor(anyPath, 'AI_GATEWAY_API_KEY') });
 export function requireKeys(anyPath) {
   const keys = analysisKeys(anyPath);
-  if (!keys.kie && !keys.sunra) {
-    console.error(`No kie key: add ${inferWorkspace(anyPath).toUpperCase() || '<WS>'}_KIE_API_KEY=... to .env (https://kie.ai/api-key).`);
+  if (!keys.sunra) {
+    if (PUBLIC_BUCKETS[inferWorkspace(anyPath)]) console.error('The Shared library has no keys: ask the user which workspace pays, then rerun with ADPK_KEYS_FROM=<WS>.');
+    else console.error(`No sunra key: add ${inferWorkspace(anyPath).toUpperCase() || '<WS>'}_SUNRA_API_KEY=... to .env (https://sunra.ai/dashboard/api-tokens).`);
     process.exit(2);
   }
   return keys;
 }
 
+// How a workspace's media is described: 'local' (default; the agent, from what this computer makes of each file —
+// analyze-media) or 'gemini' (<WS>_ANALYSIS=gemini: Gemini, below).
+export const analysisMode = (anyPath) => (String(wsKey(inferWorkspace(anyPath) || '_', 'ANALYSIS') || '').toLowerCase() === 'gemini' ? 'gemini' : 'local');
+
 export const filePart = (path, mime) => ({ inline_data: { mime_type: mime, data: readFileSync(path).toString('base64') } });
 
-// kie answers errors as HTTP 200 + { code, msg }; these codes, network errors and malformed JSON
-// (kie doesn't enforce the schema) are worth a retry; a reply cut off at the output limit is not.
-const RETRY = new Set([429, 455, 500, 501, 502, 503, 504]);
+// Network errors, 429/5xx and malformed JSON are worth a retry; a reply cut off at the output limit is not.
 const fail = (msg, retry) => Object.assign(new Error(msg), { retry });
-
-// One streamed call → { text, used } (output tokens, thinking included). The stream's last data chunk
-// carries usageMetadata and credits_consumed.
-async function kieCall(key, body) {
-  let res, raw;
-  try {
-    res = await fetch(`https://api.kie.ai/gemini/v1/models/${ANALYSIS_MODEL}:streamGenerateContent`, {
-      method: 'POST', headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify(body), signal: AbortSignal.timeout(600_000),
-    });
-    raw = await res.text();
-  } catch (e) { throw fail(`kie: ${e.cause?.message || e.message}`, true); }
-  if (!res.ok) throw fail(`kie: HTTP ${res.status} ${raw.slice(0, 200)}`, res.status === 429 || res.status >= 500);
-  const chunks = raw.trimStart().startsWith('{') ? [raw] : raw.split('\n').filter((l) => l.startsWith('data:')).map((l) => l.slice(5).trim()).filter((l) => l && l !== '[DONE]');
-  let text = '', used = 0;
-  for (const c of chunks) {
-    let j; try { j = JSON.parse(c); } catch { throw fail(`kie: unreadable stream chunk ${c.slice(0, 120)}`, true); }
-    if (j.code && j.code !== 200) throw fail(`kie: code ${j.code}: ${j.msg}`, RETRY.has(j.code));
-    for (const p of j.candidates?.[0]?.content?.parts || []) if (!p.thought && p.text) text += p.text;
-    if (j.usageMetadata) used = (j.usageMetadata.thinkingTokenCount || 0) + (j.usageMetadata.candidatesTokenCount || 0);
-    if (j.credits_consumed) spend.credits += +j.credits_consumed;
-  }
-  return { text, used };
-}
 
 // sunra's OpenAI-style chat API (https://docs.sunra.ai/llm/chat.md), streamed: its edge drops a request
 // that is silent for ~2 minutes. Media goes as data URLs, audio as input_audio.
@@ -114,40 +90,30 @@ async function viaGateway(key, { parts, schema, temperature, maxOutputTokens }) 
   return output;
 }
 
-// → { out, model }. Up to TRIES calls on kie with a short backoff, then up to 2 on sunra, then the
-// Gateway, each when the workspace has its key. An unparseable reply throws "unparseable JSON".
-const TRIES = 4;
+// → { out, model }. Up to TRIES calls on sunra with a backoff, then the Gateway when the workspace has its
+// key. An unparseable reply throws "unparseable JSON".
+const TRIES = 3;
 export async function generateJSON(keys, { parts, schema, temperature = 0, maxOutputTokens }) {
   const req = { parts, schema, temperature, maxOutputTokens };
-  const body = {
-    stream: true,
-    contents: [{ role: 'user', parts: [...parts, { text: `Reply with only a JSON object matching this JSON Schema:\n${JSON.stringify(schema)}` }] }],
-    generationConfig: { temperature, responseMimeType: 'application/json', responseJsonSchema: schema, ...(maxOutputTokens ? { maxOutputTokens } : {}) },
-  };
-  const kie = async () => { const { text, used } = await kieCall(keys.kie, body); return { text, cut: maxOutputTokens && used >= maxOutputTokens * 0.98 }; };
-  const calls = [...(keys.kie ? [['kie', TRIES, kie]] : []), ...(keys.sunra ? [['sunra', 2, () => sunraCall(keys.sunra, req)]] : [])];
-  let err = new Error('no kie or sunra key for the analysis');
-  for (const [who, tries, call] of calls) {
-    for (let attempt = 1; attempt <= tries; attempt++) {
-      try {
-        const { text, cut } = await call();
-        let json; try { json = JSON.parse(text.trim().replace(/^```(?:json)?\s*|\s*```$/g, '')); } catch { throw fail(`${who}: unparseable JSON reply${cut ? ' (cut off at the output limit)' : ''}`, !cut); }
-        return { out: fit(Array.isArray(json) && schema.type === 'object' ? json[0] : json, schema), model: ANALYSIS_MODEL };
-      } catch (e) {
-        err = e;
-        if (!e.retry || attempt === tries) break;
-        console.error(`${e.message} — retrying ${who} (${attempt}/${tries - 1})`);
-        await sleep(2000 * 2 ** attempt);
-      }
+  let err = new Error('no sunra key for the analysis');
+  for (let attempt = 1; keys.sunra && attempt <= TRIES; attempt++) {
+    try {
+      const { text, cut } = await sunraCall(keys.sunra, req);
+      let json; try { json = JSON.parse(text.trim().replace(/^```(?:json)?\s*|\s*```$/g, '')); } catch { throw fail(`sunra: unparseable JSON reply${cut ? ' (cut off at the output limit)' : ''}`, !cut); }
+      return { out: fit(Array.isArray(json) && schema.type === 'object' ? json[0] : json, schema), model: ANALYSIS_MODEL };
+    } catch (e) {
+      err = e;
+      if (!e.retry || attempt === TRIES) break;
+      console.error(`${e.message} — retrying sunra (${attempt}/${TRIES - 1})`);
+      await sleep(2000 * 2 ** attempt);
     }
-    if (who === 'kie' && keys.sunra) console.error(`${err.message} — kie failed, trying sunra`);
   }
   if (!keys.gateway) throw err;
   console.error(`${err.message} — falling back to the AI Gateway (${FALLBACK_MODEL})`);
   return { out: await viaGateway(keys.gateway, req), model: FALLBACK_MODEL };
 }
 
-// kie accepts responseJsonSchema but doesn't enforce it: coerce the reply to the schema (numbers from
+// Replies don't always keep to the schema: coerce them to it (numbers from
 // "20.6s" or "1:05", safe defaults for missing fields, `scene_id` read as `index`).
 function fit(v, s) {
   if (s.type === 'object') {

@@ -32,7 +32,7 @@ beside you: show a page with the `open_page` tool instead of launching anything.
 - **Board** — the ad records (`outputs/json/*.json`) and batch plans (`outputs/batches/*.json`) by
   status: In Progress (plan slots and ads being made), Pending Review, Approved, plus where each was
   sent. Read-only: the user reviews and calls approvals and revisions here.
-- **Media** — the catalog (`inputs/media/_catalog/`). Its sidebar shows each record's source, analysis
+- **Media** — the catalog (`inputs/media/_catalog/`); `?ids=<id>,<id>` shows only those (**search-media**). Its sidebar shows each record's source, analysis
   and transcript, and edits the record's products, people and analysis directly.
 - **Swipe** — the catalog's swipe items (**replicate-ad**), the same view, each marked "To swipe" or
   with the ads made from it.
@@ -51,18 +51,22 @@ beside you: show a page with the `open_page` tool instead of launching anything.
   no idea line, notes or script; the script is its own section (**SCRIPT**: just the table), shown on Script. A brief (any a creator,
   talent or editor works from) renames them for its reader instead of adding to them: Angle (with its mechanisms)
   becomes Message, Persona becomes For, Format stays Format, written to that reader. No Concept, Product, Persona or
-  Angle lines, reasons or notes. The review link (**write-handoff**) shows them beside the ad. Then:
-  - Image: Prompt · Drafts · Final · Meta copy (`meta.md`). Each render's Approve moves it to `final/` as the next V (finals stay
+  Angle lines, reasons or notes. The review link (**write-handoff**) shows them beside the ad. Every bar ends with **Meta copy**
+  (`meta.md`; its primary text ends with the same word count, spoken time and voice button as a script; `## V1`… headings
+  show as tabs, one version at a time, a thread's pick opening its tab). In between:
+  - Image: Plan (the .md's **PLAN** section: copy, design, build, prompts) · Drafts · Final. Each render's Approve moves it to `final/` as the next V (finals stay
     V1, V2, … with no gaps) and Unapprove back to `drafts/`, repointing the record (approved while `final/` has one) and the index.
   - Animation: Concept · Script · Voice · Sheets · Frames · Clips · Edit
   - Slides: Concept · Script · Voices · Storyboard · Sheets · Frames · Clips · Edit
   - Motion: Concept · Script · Sounds · Edit
-  - Text Over B-Roll (and the older B-Roll-Text, Stare-Text, Text-Mashup and Voiceoverless-Mashup): Concept · Script · B-roll (generated clips only) · Music · Edit
+  - Text Over B-Roll (and the older B-Roll-Text, Stare-Text, Text-Mashup and Voiceoverless-Mashup): Concept · Script · Generations (generated clips and stills, each with Delete, in a masonry; a generation not run yet is
+    `clips/plans/<name>.json`, a sidecar's shape plus `out`, shown as a card with its source, settings and prompt until `out`
+    exists: its Generate leaves you a comment to run it, one at a time) · Music · Edit
   - Song: Concept · Lyrics · Song · Look · Storyboard · Clips · Edit
   - Podcast: Look · Script · Clips · Music · Edit
   - UGC: Profile (only when the ad is for a known creator: `references/profile.md`) · Concept · Script
     · Storyboard · Brief · Footage · Edit
-  - Voiceovered Mashup (and the older Voiceover-Mashup): Script · Voice · B-roll · Export
+  - Voiceovered Mashup (and the older Voiceover-Mashup): Script · Voice (a card per `voice/<name>.txt`: its speakers from `voice/voices.txt`, lines, and takes `voice/<name>-<letter>.mp3` with how each was made) · Storyboard (the script's What we see and `broll/`) · Edit
   - Other video: Script · Voice · Look · Clips · Music · Edit
 
   Animation's Concept shows `storyboard.md`'s CONCEPT section; Script the shot table's #, Line and What we see columns, editable, with word count and a voice button (the shots show as cards from Frames on); Voice each take with a pick button (`voice.json`); Sheets each sheet as a card with its prompt. UGC steps show the brief's sections: Concept its Message, For, Format and Reference lines and the media under them,

@@ -11,17 +11,22 @@ import { fetchMissing } from './lib/r2.mjs';
 const HELP = `extend-to-story.mjs — an approved 4:5 static → its 9:16 Story version
 
   node tools/extend-to-story.mjs --in <approved 4:5.png> --out <story.png> \\
-    --above "<what continues above>" --below "<what continues below>" [--timeout 600] [--paste] [--dry]
-  node tools/extend-to-story.mjs --in <approved 4:5.png> --out <story.png> --smear
-    --paste  put the original back over the middle (60 px feathered seam), so only the bars are new;
-             without it the model re-renders the middle and small text can drift. With --paste, --above or
-             --below "plain" keeps that bar the flat edge color (no model pixels there)
-    --dry    print the prompt, no generation
-    --smear  no generation: fill above and below with the color of the ad's top and bottom edges. For a plain
-             background above and below (flat color, no photo or texture at the edges): free and pixel-exact`;
+    --above "<what continues above>" --below "<what continues below>" [--timeout 600] [--paste] [--dry] [--model <name>]
+  node tools/extend-to-story.mjs --in <approved 4:5.png> --out <story.png> --smear | --gradient | --fill <color>
+    --paste     put the original back over the middle (60 px feathered seam), so only the bars are new;
+                without it the model re-renders the middle and small text can drift. With --paste, --above or
+                --below "plain" keeps that bar the flat edge color (no model pixels there)
+    --dry       print the prompt, no generation
+    --model     the image model (generate-image.mjs --model; default its default)
+    --smear     no generation: fill above and below with the color of the ad's top and bottom edges. For a plain
+                background above and below (flat color, no photo or texture at the edges): free and pixel-exact
+    --fill      no generation: solid bars of that color above and below (ffmpeg color, e.g. black or 0x1a1a1a)
+    --gradient  no generation: continue a gradient background (any direction) above and below, measured on the
+                ad's edges, each bar joining the ad's edge without a seam; free, the ad itself untouched`;
 
-const args = parseArgs(process.argv.slice(2), { flags: ['paste', 'dry', 'smear'], help: HELP });
-if ((args.smear ? ['in', 'out'] : ['in', 'out', 'above', 'below']).some((k) => !args[k] || args[k] === true)) usage(HELP);
+const args = parseArgs(process.argv.slice(2), { flags: ['paste', 'dry', 'smear', 'gradient'], help: HELP });
+const code = args.smear || args.gradient || args.fill;
+if ((code ? ['in', 'out'] : ['in', 'out', 'above', 'below']).some((k) => !args[k] || args[k] === true)) usage(HELP);
 await fetchMissing(args.in);
 
 const tmp = mkdtempSync(join(tmpdir(), 'story-'));
@@ -37,10 +42,50 @@ const rowColor = (y) => {
   for (let i = 0; i < px.length; i += 3) { const c = px.readUIntBE(i, 3); n.set(c, (n.get(c) || 0) + 1); }
   return `0x${[...n].sort((a, b) => b[1] - a[1])[0][0].toString(16).padStart(6, '0')}`;
 };
-const canvas = args.smear ? args.out : join(dirname(args.out), `.${basename(args.out, '.png')}.canvas.png`);
-run('ffmpeg', ['-v', 'error', '-y', '-i', args.in, '-filter_complex',
-  `pad=iw:${H}:0:${top}:color=${rowColor(0)},drawbox=x=0:y=${top + h}:w=iw:h=${H - h - top}:color=${rowColor(h - 1)}:t=fill`, canvas]);
-if (args.smear) { console.log(`Saved: ${args.out}`); process.exit(0); }
+const canvas = code ? args.out : join(dirname(args.out), `.${basename(args.out, '.png')}.canvas.png`);
+if (args.gradient) {
+  // Measure the gradient on the ad's 8 px edge band: its direction (a least-squares plane through red minus blue),
+  // then its average color at each pixel step along that direction. Paint that onto the 9:16 canvas, holding the
+  // end colors past the measured range, and lay the ad over it.
+  const px = spawnSync('ffmpeg', ['-v', 'error', '-i', args.in, '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-'], { maxBuffer: w * h * 3 + 1024 }).stdout;
+  const edge = [];
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x += y < 8 || y >= h - 8 ? 1 : w - 8 > x && x >= 8 ? w - 16 : 1) edge.push([x, y, (y * w + x) * 3]);
+  const M = [[0, 0, 0], [0, 0, 0], [0, 0, 0]], V = [0, 0, 0];
+  for (const [x, y, i] of edge) {
+    const v = [1, x, y];
+    for (let a = 0; a < 3; a++) { V[a] += v[a] * (px[i] - px[i + 2]); for (let b = 0; b < 3; b++) M[a][b] += v[a] * v[b]; }
+  }
+  for (let i = 0; i < 3; i++) for (let k = i + 1; k < 3; k++) { const r = M[k][i] / M[i][i]; for (let j = i; j < 3; j++) M[k][j] -= r * M[i][j]; V[k] -= r * V[i]; }
+  const cy = V[2] / M[2][2], bx = (V[1] - M[1][2] * cy) / M[1][1], n = Math.hypot(bx, cy) || 1;
+  const T = (x, y) => Math.round((bx * x + cy * y) / n);
+  const sums = new Map();
+  for (const [x, y, i] of edge) { const t = T(x, y), s = sums.get(t) || [0, 0, 0, 0]; s[0] += px[i]; s[1] += px[i + 1]; s[2] += px[i + 2]; s[3]++; sums.set(t, s); }
+  const ts = [...sums.keys()].sort((a, b) => a - b), lo = ts[0], hi = ts.at(-1);
+  const lut = Array.from({ length: hi - lo + 1 }, (_, k) => { // each step's average; a step no edge pixel fell on takes its neighbors'
+    const near = ts.filter((t) => Math.abs(t - lo - k) <= 3).map((t) => sums.get(t));
+    const s = near.reduce((a, b) => a.map((v, j) => v + b[j]), [0, 0, 0, 0]);
+    return s[3] ? s.slice(0, 3).map((v) => Math.round(v / s[3])) : null;
+  });
+  for (let k = 0; k < lut.length; k++) lut[k] ||= lut[k - 1];
+  const model = (x, y) => lut[Math.min(hi, Math.max(lo, T(x, y))) - lo];
+  // A real gradient bends a little, so each bar starts from the ad's own edge row (the difference to the model,
+  // smoothed over 31 px) and eases into the model by the canvas's edge: no seam.
+  const diff = (y0) => {
+    const d = Array.from({ length: w }, (_, x) => [0, 1, 2].map((c) => [0, 1, 2, 3].reduce((s, k) => s + px[((y0 + k) * w + x) * 3 + c] - model(x, y0 + k)[c], 0) / 4));
+    return d.map((_, x) => [0, 1, 2].map((c) => { let s = 0, m = 0; for (let j = Math.max(0, x - 15); j <= Math.min(w - 1, x + 15); j++) { s += d[j][c]; m++; } return s / m; }));
+  };
+  const above = diff(0), below = diff(h - 4), bot = H - top - h;
+  const bg = Buffer.alloc(w * H * 3);
+  for (let y = 0; y < H; y++) for (let x = 0; x < w; x++) {
+    const c = model(x, y - top), f = y < top ? y / top : y >= top + h ? 1 - (y - top - h) / bot : 0, d = y < top ? above[x] : below[x];
+    bg.set(c.map((v, k) => Math.max(0, Math.min(255, Math.round(v + d[k] * f)))), (y * w + x) * 3);
+  }
+  const r = spawnSync('ffmpeg', ['-v', 'error', '-y', '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-s', `${w}x${H}`, '-i', '-', '-i', args.in,
+    '-filter_complex', `[0][1]overlay=0:${top}`, '-frames:v', '1', canvas], { input: bg });
+  if (r.status) { console.error(String(r.stderr)); process.exit(1); }
+} else run('ffmpeg', ['-v', 'error', '-y', '-i', args.in, '-filter_complex',
+  `pad=iw:${H}:0:${top}:color=${args.fill || rowColor(0)},drawbox=x=0:y=${top + h}:w=iw:h=${H - h - top}:color=${args.fill || rowColor(h - 1)}:t=fill`, canvas]);
+if (code) { console.log(`Saved: ${args.out}`); process.exit(0); }
 process.on('exit', () => rmSync(canvas, { force: true }));
 
 const plain = (k) => /^plain$/i.test(args[k]);
@@ -55,7 +100,7 @@ if (args.dry) { console.log(prompt); process.exit(0); }
 
 const gen = join(dirname(fileURLToPath(import.meta.url)), 'generate-image.mjs');
 const r = spawnSync(process.execPath, [gen, '--prompt-file', promptFile, '--ref', canvas, '--aspect', '9:16', '--resolution', '2K',
-  '--timeout', String(args.timeout || 600), '--out', args.out], { stdio: 'inherit' });
+  '--timeout', String(args.timeout || 600), ...(args.model ? ['--model', args.model] : []), '--out', args.out], { stdio: 'inherit' });
 if (r.status !== 0 || !args.paste) process.exit(r.status ?? 1);
 
 // The model can scale or shift the ad a little; find that (the best match of its middle to the canvas, on small grey

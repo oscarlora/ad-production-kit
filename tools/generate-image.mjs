@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// generate-image.mjs — generate image ads on kie.ai (models: tools/lib/providers.mjs MODELS).
+// generate-image.mjs — generate image ads on sunra.ai (models: tools/lib/providers.mjs MODELS).
 // Saved files are stripped of metadata (C2PA, EXIF, XMP) and get a gen/<stem>.gen.json sidecar.
 
 import { readFile, writeFile } from 'node:fs/promises';
@@ -9,11 +9,11 @@ import { tmpdir } from 'node:os';
 import { cleanImage } from './lib/clean-image.mjs';
 import { die, imageFitCmd, parseArgs, runAsync, usage } from './lib/catalog.mjs';
 import {
-  blocked, envHelp, errorText, gatewayClient, kieJob, logGatewayWarnings, pickModel, runHelp, runOpts, runProviders, saveResults,
-  sunraJob, sunraUpload, times, uploadAll, userError, workspaceKeys, writeSidecars,
+  envHelp, errorText, gatewayClient, logGatewayWarnings, pickModel, runHelp, runOpts, runProviders, saveResults,
+  sunraJob, times, uploadAll, userError, workspaceKeys, writeSidecars,
 } from './lib/providers.mjs';
 
-const HELP = `generate-image.mjs — image ad generator (kie.ai)
+const HELP = `generate-image.mjs — image ad generator (sunra.ai)
 
   node tools/generate-image.mjs --record workspaces/<WS>/Acme/outputs/json/3.json
   node tools/generate-image.mjs --prompt "<text>" --ref "<img>" --out "<path>.png"
@@ -24,6 +24,7 @@ Required (or --record):
   --out <path>             Output image path
   --record <path>          Per-ad record (outputs/json/<id>.json): supplies prompt/refs/params and is
                            stamped with what was sent + the output
+  --version <V>            With --record: the prompt of generation.versions.<V> (V1, V2…), with --out
 
 Optional:
   --model <name>           gpt-image-2.6 (default; GPT Image 2.6 Flare) | nano-banana-2.1 (its fallback)
@@ -32,36 +33,26 @@ Optional:
                            extras are dropped with a WARN
   --aspect <ratio>         4:5 (default; 4x5 also works)
                            gpt-image-2.6: 1:1 3:2 2:3 4:3 3:4 5:4 4:5 16:9 9:16 2:1 1:2 21:9 9:21 3:1 1:3 auto
-                           nano-banana-2.1: 1:1 2:3 3:2 1:4 4:1 3:4 4:3 4:5 5:4 1:8 8:1 9:16 16:9 21:9 auto
+                           nano-banana-2.1: 1:1 2:3 3:2 1:4 4:1 3:4 4:3 4:5 5:4 1:8 8:1 9:16 16:9 21:9
   --resolution <res>       1K (default) | 2K | 4K
   --background <b>         gpt-image-2.6 at 1K: auto (default) | opaque | transparent
-  --format <ext>           png (default) | jpg, and on gpt-image-2.6 also webp | gif
-                           gif: an animated GIF, from the prompt only (no --ref), kie only; 1K comes out 512 px
-  --frames <n>             gif: auto (default) | 4 | 9 | 16 | 25 | 36 | 64
-  --frame-ms <ms>          gif: each frame's duration, 20-2000 (default: the model picks)
+  --format <ext>           png (default), and on gpt-image-2.6 also jpg | webp
 ${runHelp(300)}
 
 ${envHelp('the --out/--record path')}`;
 
-// kie request limits per model, from the docs linked in MODELS.
+// Request limits per model, from the docs linked in MODELS.
 const LIMITS = {
   'gpt-image-2.6': {
-    refs: 16, formats: ['png', 'jpg', 'webp', 'gif'],
+    refs: 16, formats: ['png', 'jpg', 'webp'],
     aspects: ['1:1', '3:2', '2:3', '4:3', '3:4', '5:4', '4:5', '16:9', '9:16', '2:1', '1:2', '21:9', '9:21', '3:1', '1:3', 'auto'],
   },
   'nano-banana-2.1': {
-    refs: 10, formats: ['png', 'jpg'],
-    aspects: ['1:1', '2:3', '3:2', '1:4', '4:1', '3:4', '4:3', '4:5', '5:4', '1:8', '8:1', '9:16', '16:9', '21:9', 'auto'],
+    refs: 10, formats: ['png'],
+    aspects: ['1:1', '2:3', '3:2', '1:4', '4:1', '3:4', '4:3', '4:5', '5:4', '1:8', '8:1', '9:16', '16:9', '21:9'],
   },
 };
 const TIERS = ['1K', '2K', '4K'];
-const FRAMES = ['auto', '4', '9', '16', '25', '36', '64'];
-
-// Why kie can't take this aspect, or null.
-function kieBlocker(shape, aspect) {
-  const { aspects } = LIMITS[shape];
-  return aspects.includes(aspect) ? null : `takes --aspect ${aspects.join(' ')}, not ${aspect}`;
-}
 
 // Drops are named loudly: the prompt numbers its references.
 function checkRefs(shape, refs) {
@@ -73,30 +64,9 @@ function checkRefs(shape, refs) {
   return refs.slice(0, max);
 }
 
-async function viaKie({ entry, prompt, refs, aspect, resolution, background, format, frames, frameMs, num, timeout }) {
-  const refUrls = await uploadAll(refs);
-  const input = { prompt, aspect_ratio: aspect, resolution };
-  let id = entry.kie;
-  if ((entry.shape || entry.name) === 'gpt-image-2.6') {
-    if (background) input.background = background;
-    if (format !== 'png') input.output_format = format;
-    if (frames) input.frame_count = frames;
-    if (frameMs) input.frame_duration_ms = frameMs;
-    if (refUrls.length) input.input_urls = refUrls;
-    if (!entry.unlisted) id += refUrls.length ? '-image-to-image' : '-text-to-image';
-  } else {
-    input.output_format = format;
-    if (refUrls.length) input.image_input = refUrls;
-  }
-  return times(num, () => kieJob(id, input, timeout, { pollMs: 2000 }));
-}
-
-// sunra: GPT Image takes a pixel size; Nano Banana its own aspect list, PNG only. No GIFs.
-async function viaSunra({ entry, prompt, refs, aspect, resolution, background, format, num, timeout }) {
-  const gpt = entry.name === 'gpt-image-2.6';
-  if (format === 'gif') throw userError('GIFs are made on kie only.');
-  if (!gpt && (aspect === 'auto' || format !== 'png')) throw blocked(`${entry.name} on sunra takes no --aspect auto and makes PNG only.`);
-  const images = await uploadAll(refs, sunraUpload);
+// GPT Image takes a pixel size; Nano Banana its aspect and tier.
+async function viaSunra({ entry, gpt, prompt, refs, aspect, resolution, background, format, num, timeout }) {
+  const images = await uploadAll(refs);
   const input = { prompt, ...(images.length ? { images } : {}) };
   if (!gpt) Object.assign(input, { aspect_ratio: aspect, resolution });
   else {
@@ -134,8 +104,7 @@ async function inlineRefs(refs) {
 }
 
 // Gemini (Nano Banana) is a language model on the Gateway: generateText with image output.
-async function viaGateway({ entry, prompt, refs, aspect, resolution, format, num, timeout }) {
-  if (format === 'gif') throw userError('GIFs are made on kie only.');
+async function viaGateway({ entry, prompt, refs, aspect, resolution, num, timeout }) {
   const { ai, gw } = await gatewayClient(process.env.AI_GATEWAY_API_KEY, timeout);
   const images = await inlineRefs(refs);
   const blobs = []; // { bytes, mediaType }
@@ -182,48 +151,42 @@ async function main() {
 
   const { W } = workspaceKeys([out, recordPath, args['prompt-file'], ...args.ref], '--out/--record');
 
+  if (args.version && !g.versions?.[args.version]) die(`--version ${args.version}: the record has no generation.versions.${args.version}`);
   const prompt = args['prompt-file'] ? (await readFile(resolve(args['prompt-file']), 'utf8')).trim()
     : args.prompt != null ? String(args.prompt)
+    : args.version ? String(g.versions[args.version])
     : g.prompt != null ? String(g.prompt) : '';
   if (!prompt) die('prompt is empty (pass --prompt/--prompt-file or a record with generation.prompt)');
 
   const entry = pickModel({ model: args.model || g.model, 'unlisted-model': args['unlisted-model'] }, 'image', 'gpt-image-2.6');
-  const shape = entry.shape || entry.name;
+  const shape = entry.shape || entry.name, gpt = shape === 'gpt-image-2.6';
+  const { aspects, formats } = LIMITS[shape];
   const aspect = String(args.aspect || g.aspect || '4:5').replace('x', ':');
+  if (!aspects.includes(aspect)) die(`--aspect on ${shape} is ${aspects.join(' ')} (got "${aspect}").`);
   const resolution = String(args.resolution || g.resolution || '1K').toUpperCase();
   if (!TIERS.includes(resolution)) die(`--resolution must be ${TIERS.join(' | ')} (got "${resolution}")`);
   const background = args.background || g.background ? String(args.background || g.background).toLowerCase() : null;
-  if (background && (shape !== 'gpt-image-2.6' || resolution !== '1K' || !['auto', 'opaque', 'transparent'].includes(background)))
+  if (background && (!gpt || resolution !== '1K' || !['auto', 'opaque', 'transparent'].includes(background)))
     die('--background is auto | opaque | transparent, on gpt-image-2.6 at 1K only.');
   const format = String(args.format || g.format || 'png').toLowerCase().replace('jpeg', 'jpg');
-  const { formats } = LIMITS[shape];
   if (!formats.includes(format)) die(`--format on ${shape} is ${formats.join(' | ')} (got "${format}").`);
-  const frames = args.frames || g.frames ? String(args.frames || g.frames) : null;
-  const frameMs = args['frame-ms'] || g.frameMs ? Number(args['frame-ms'] || g.frameMs) : null;
-  if ((frames || frameMs) && format !== 'gif') die('--frames and --frame-ms need --format gif.');
-  if (frames && !FRAMES.includes(frames)) die(`--frames is ${FRAMES.join(' | ')} (got "${frames}").`);
-  if (frameMs != null && !(Number.isInteger(frameMs) && frameMs >= 20 && frameMs <= 2000)) die('--frame-ms is a whole number from 20 to 2000.');
   const { num, timeout } = runOpts(args, 300);
   const refsIn = args.ref.length ? args.ref : (Array.isArray(g.refs) ? g.refs : []);
   const refs = checkRefs(shape, refsIn);
-  if (format === 'gif' && refs.length) die('--format gif works from the prompt only: kie\'s image-to-image has no GIF output. Describe the product in the prompt, or make a video ad instead.');
 
-  const opts = { entry, prompt, refs, aspect, resolution, background, format, frames, frameMs, num, timeout };
-  const ran = await runProviders({
-    entry, provider: args.provider, ws: W, kie: () => viaKie(opts), sunra: () => viaSunra(opts), gateway: () => viaGateway(opts),
-    blocker: entry.unlisted ? null : kieBlocker(shape, aspect),
-  });
+  const opts = { entry, gpt, prompt, refs, aspect, resolution, background, format, num, timeout };
+  const ran = await runProviders({ entry, provider: args.provider, ws: W, sunra: () => viaSunra(opts), gateway: () => viaGateway(opts) });
   const saved = await saveResults(ran.results, out, { fallbackExt: format, transform: cleanImage });
   await writeSidecars(saved, {
     tool: 'generate-image', model: entry.name, provider: ran.provider, prompt,
-    params: { aspect, resolution, background, format: format === 'png' ? null : format, frames, frameMs },
+    params: { aspect, resolution, background, format: format === 'png' ? null : format },
     refs: refs.map((path) => ({ role: 'ref', path })),
   });
 
   if (record) {
     record.generation = {
       ...g, provider: ran.provider, model: entry.name, aspect, resolution, ...(background ? { background } : {}),
-      ...(format !== 'png' ? { format } : {}), ...(frames ? { frames } : {}), ...(frameMs ? { frameMs } : {}),
+      ...(format !== 'png' ? { format } : {}),
       prompt, refs: refsIn, output: saved[0], outputs: saved, generatedAt: new Date().toISOString(),
     };
     record.status = 'pending-review';

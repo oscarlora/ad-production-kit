@@ -60,14 +60,19 @@ export function pageMarkdown(html) {
   return lines.join('\n\n');
 }
 
+// An installed Chrome or Edge, else Playwright's Chromium; null when there is none.
+export async function launchBrowser() {
+  const { chromium } = await import('playwright-core');
+  for (const channel of ['chrome', 'msedge', 'chromium']) {
+    try { return await chromium.launch({ channel }); } catch { }
+  }
+  return null;
+}
+
 // The page as a browser sees it, for stores that build their pages with JavaScript or turn away
 // plain requests. raw: the response body as sent (a sitemap's XML) instead of the rendered page.
 export async function renderedHtml(url, { raw = false } = {}) {
-  const { chromium } = await import('playwright-core');
-  let browser;
-  for (const channel of ['chrome', 'msedge', 'chromium']) {
-    try { browser = await chromium.launch({ channel }); break; } catch { }
-  }
+  const browser = await launchBrowser();
   if (!browser) return '';
   try {
     const page = await browser.newPage({ userAgent: UA });

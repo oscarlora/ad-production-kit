@@ -13,6 +13,9 @@ Turn anything that should shape **future** ads into a standing rule in the brand
 - **Durable** ("never call the greens powder a meal replacement", "UGC-style hooks keep winning")
   → memory.
 - **One-off** ("move 20_V2's subline") → that ad's **revision plan** (**pull-comments**).
+- **A winning ad's copy pattern** → `inputs/formulas.md` and the global formulas (**write-copy**).
+- **An offer** (new, changed or ended) → `inputs/offers.md`: one row per offer with its terms, dates, status
+  (active, confirmed, ended) and the ads that ran it; ended ones stay as history.
 
 When a note carries both, apply the fix through the revision plan and save only the rule here.
 

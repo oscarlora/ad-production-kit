@@ -5,7 +5,7 @@ import { apiBase, getJson, mediaUrl, postJson } from '../../lib/client/api.js';
 import { clock } from '../../lib/client/format.js';
 import { useCopied } from '../../lib/client/hooks.js';
 import { Param } from '../BrandPage.js';
-import Player from '../Player.js';
+import Player, { sheetsOf } from '../Player.js';
 import ViewerShell from '../ViewerShell.js';
 import Wave from '../Wave.js';
 import { IcBox, IcClock, IcDl, IcFile, IcFolder, IcFrame, IcFull, IcGlobe, IcHash, IcLink, IcOpen, IcPanelClose, IcPanelOpen, IcQuote, IcServer, IcText, IcUser } from '../icons.js';
@@ -191,7 +191,7 @@ export default function MediaViewer({ ws, brand, rec, sideOpen, onToggleSide, on
       {f.type === 'video' && (
         <Player
           key={rec.id} src={mediaUrl(ws, brand, f.name)} poster={mediaUrl(ws, brand, `_catalog/thumbs/${rec.id}.jpg`)} label={f.name} keys
-          captions={rec.transcript?.segments || []} scenes={rec.scenes || []} sprites={rec.sprites && { ...rec.sprites, url: mediaUrl(ws, brand, rec.sprites.sheet) }}
+          captions={rec.transcript?.segments || []} scenes={rec.scenes || []} sprites={rec.sprites && { ...rec.sprites, urls: sheetsOf(rec.sprites).map((s) => mediaUrl(ws, brand, s)) }}
         />
       )}
       {f.type === 'audio' && <AudioStage key={rec.id} ws={ws} brand={brand} rec={rec} />}

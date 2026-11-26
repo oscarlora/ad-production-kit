@@ -299,10 +299,12 @@ async function whisperWords(wav, language) {
   if (!have('whisper-cli')) throw new Error(`whisper-cli is missing (word timings for captions): run setup again (bash tools/setup.sh; on Windows, powershell -ExecutionPolicy Bypass -File tools\\setup.ps1)`);
   const out = join(dirname(wav), 'words');
   run('whisper-cli', ['-m', await whisperModel(), '-f', wav, '-l', language || 'auto', '-ojf', '-of', out, '-np', '-nfa', '--dtw', 'large.v3.turbo', '-t', String(Math.min(8, availableParallelism()))]);
-  return tokenWords(JSON.parse(readFileSync(`${out}.json`, 'utf8')).transcription.flatMap((s) => s.tokens));
+  const j = JSON.parse(readFileSync(`${out}.json`, 'utf8'));
+  return Object.assign(tokenWords(j.transcription.flatMap((s) => s.tokens)), { language: j.result?.language || language || '' });
 }
 
-// The words local Whisper hears in a file, on its clock: [{ word, start, end }]. No transcript, no cloud call.
+// The words local Whisper hears in a file, on its clock: [{ word, start, end }] (.language: the one it heard). No
+// transcript, no cloud call.
 export async function hear(file, language) {
   const dir = mkdtempSync(join(tmpdir(), 'hear-')), wav = join(dir, 'h.wav');
   try {
@@ -393,4 +395,39 @@ export async function alignWords({ file, transcript }) {
     words: out.map(({ si, ...w }) => ({ ...w, speaker: transcript.segments[si].speaker ?? null })), words_model: WORDS_MODEL,
     ...(disagree.length && { disagree }), // Whisper's word is kept; these are for a person to check
   };
+}
+
+// ---------- sound labels ----------
+// What is heard, every 2 s: CED-Mini (AudioSet's 527 sound classes, ~11 MB ONNX, run by the onnxruntime-node that
+// search vectors already use) → [{ t, tags: [[label, score]] }], up to 3 tags at or above TAG_MIN. Downloads once.
+const CED_URL = 'https://huggingface.co/mispeech/ced-mini/resolve/main/';
+const TAG_MIN = 0.55; // speech and music score ~0.7 when present; ~0.53 is the model's guess in silence
+let ced = null;
+async function cedModel() {
+  if (ced) return ced;
+  const dir = join(homedir(), '.cache', 'adpk', 'ced-mini');
+  mkdirSync(dir, { recursive: true });
+  for (const f of ['model.onnx', 'config.json']) {
+    if (existsSync(join(dir, f))) continue;
+    const res = await fetch(CED_URL + f);
+    if (!res.ok) throw new Error(`sound-label model download failed: HTTP ${res.status}`);
+    await pipeline(Readable.fromWeb(res.body), createWriteStream(join(dir, `${f}.part`)));
+    renameSync(join(dir, `${f}.part`), join(dir, f));
+  }
+  const ort = await import('onnxruntime-node');
+  return (ced = { ort, session: await ort.InferenceSession.create(join(dir, 'model.onnx')), labels: JSON.parse(readFileSync(join(dir, 'config.json'), 'utf8')).id2label });
+}
+export async function soundTags(file) {
+  const r = run('ffmpeg', ['-v', 'error', '-i', file, '-vn', '-ac', '1', '-ar', '16000', '-f', 'f32le', '-'], { allowFail: true, binary: true });
+  const buf = r.stdout;
+  if (!buf?.length) return [];
+  const a = new Float32Array(buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.length - (buf.length % 4)));
+  const { ort, session, labels } = await cedModel(), out = [], win = 32000;
+  for (let i = 0; i + win / 4 <= a.length; i += win) {
+    const seg = a.slice(i, i + win);
+    const logits = (await session.run({ [session.inputNames[0]]: new ort.Tensor('float32', seg, [1, seg.length]) }))[session.outputNames[0]].data;
+    const tags = Array.from(logits, (x, k) => [labels[k], round(1 / (1 + Math.exp(-x)))]).filter(([, p]) => p >= TAG_MIN).sort((x, y) => y[1] - x[1]).slice(0, 3);
+    out.push({ t: i / 16000, tags });
+  }
+  return out;
 }

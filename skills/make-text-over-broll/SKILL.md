@@ -7,7 +7,7 @@ description: Make a Text Over B-Roll video ad — full-screen B-roll or stock (o
 
 No one speaks: the text carries the message, the picture keeps the eye. Work in `outputs/<ad>/` (format
 `Text-Over-B-Roll` in the **write-prompt** name): `script.md`, `music/`, `clips/` (only for generated
-B-roll), `edit.json`. Studio's Workflow page shows Concept · Script · B-roll · Music · Edit.
+B-roll), `edit.json`. Studio's Workflow page shows Concept · Script · Generations · Music · Edit.
 
 ## 1. Concept
 
@@ -21,13 +21,14 @@ person looking into the lens, silent, as the background; a reference reel goes u
 The **SCRIPT** section is one table, `| # | Text | B-roll |`, a row per card: the words on screen and the
 shot under them. Hooks for each version are extra rows for card 1 (`Hook, V2`). A card stacking several
 lines (a list, an offer) gives each line in the cell, split by `<br>`. Each card holds about as long as
-its words take to read aloud (about 2.6 words a second, never under 1.5 s); the brand's text style and
-voice rules live in its `memory.md`. Get the user's yes on the words before building.
+its words take to read aloud (about 2.6 words a second, never under 1.5 s); the text takes the brand's
+fonts from its `DESIGN.md` (never from the ad it iterates on), and its voice rules from `memory.md`. Get the user's yes on the words before building.
 
 ## 3. B-roll
 
 One shot per scene, in this order: the brand's library and the ad's own footage (**search-media**),
-the shared library for stock, then a generated clip (**write-video-prompt**) only when the user asks (into `clips/`). Pick
+the shared library for stock, then a generated clip (**write-video-prompt**) only when the user asks (into `clips/`;
+each first as a plan the user approves in Studio: **open-studio**, Generations). Pick
 shots that show what the card says, with room for the text in the safe zone, and nothing in them
 speaking to camera (a stare is silent), except the product going onto real skin, which stays.
 Under music, mute their sound; with none, it carries the ad (**edit-video**, Sound). Scenes run ~3 s,
@@ -35,7 +36,8 @@ Under music, mute their sound; with none, it carries the ad (**edit-video**, Sou
 
 ## 4. Music
 
-A bed under everything (**add-music**), unless the concept says none. Cuts land on its strong beats.
+A bed under everything (**add-music**), unless the concept says none. Cuts land on its strong beats. An ad modeled
+on another one uses that edit's own song file (a library clip of a similar name can be another song) and its cut times.
 
 ## 5. Edit
 

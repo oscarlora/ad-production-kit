@@ -12,6 +12,10 @@ from 0 that runs past 5 s: split a voiceover or sound stem at the body's start);
 Editing marks the ad as yours until you push (sync-brand). Studio's Workflow page shows it live in
 the ad's **Edit** step: preview, timeline, and a side panel (review comments, the media in use, the brand's and the shared library to add from, Export, settings). Change the document
 (or replace a media file it uses) and the preview follows within a second. Schema, flags and every subcommand: `node tools/edit-video.mjs --help`.
+Every edit lives in the document, where the user can see and change it, never baked into a media file: a retimed
+shot is a clip with its `rate`, a re-said word a clip on its own voice track over the muted original. Only a new
+sound itself (a cleaned or cloned voice) is made as a file. What the editor can't express yet gets added to it
+(engine and tool), not worked around outside it.
 
 ## Build
 
@@ -41,7 +45,8 @@ they come:
 1. `node tools/edit-video.mjs comments outputs/<ad> --wait` as a tracked background command with no
    time limit: it exits with the open comments the moment there is one, with a contact sheet of their
    moments (the rest, and `--take`: `--help`).
-2. Look at the sheet: the box says which word, face or object the comment means. Make each change on
+2. The comment's `clips` (the clips the user attached) say what it's about, ahead of its moment and
+   what was `showing`; then look at the sheet: the box says which word, face or object it means. Make each change on
    what it's about: a clip's look on the clip (it then starts and ends with it), keyframes only for
    change over time, timed to cuts or word times, never by ear.
 3. When a change moves or retimes something (a cut, a keyframe, a position), check one `frames`
@@ -101,7 +106,9 @@ across each join.
   her hand, not the bottle tipping). Slow a shot down to use only the moment that fits. A take starts on its action, never on the lead-in (an empty frame before she walks in, a blank look, eyes off camera): pick each shot's `in` from a sheet across the whole clip, never a guessed offset, and check its first second on a sheet. Wherever the speaker looks off camera mid-line (reading her script), cover it with B-roll: check every second she's on screen on a sheet (~0.3 s steps). Under an off-camera voice's line, her
   own shot runs on, muted (still listening, or holding the gesture she ended on), and she answers ~0.2 s after it ends; a
   reaction lifted from another moment (a laugh) reads staged. A shot
-  goes where its action happens in the story (her bag of bottles as she reaches into it). Stock that
+  goes where its action happens in the story (her bag of bottles as she reaches into it), and every shot
+  shows what its line says: one placed only to fill or to cover (an eye dip) that the words don't name
+  stays out, and she stays on screen. No shot appears twice in an ad, an edited or generated variant of it included. Under a speaker, B-roll plays muted (`mute`): her voice and the music carry the sound. Stock that
   illustrates a line can take the top half (`w` 1080, `h` 960, `y` 480, `feather: { bottom: 160 }` so it fades
   into her) while the speaker's clip moves down to the bottom half (`y` keyframed, held), for that line only.
   A retention edit mixes all three across the ad: full-screen B-roll, top-half B-roll over her, and overlays on her. A static stretch (the product held up to the
@@ -118,11 +125,13 @@ across each join.
 - **Transitions** — UGC: hard cuts, anything else only on request. Otherwise `transition` on the
   incoming clip: fade for a mood shift, slide, push or wipe for a jump in place or time.
 - **Zooms** — plan them all before keyframing any: list the sentences and key phrases with their times, then give
-  each sentence one move, set on the track's `transform` so a cut inside the sentence keeps it running
-  (a move never changes mid-sentence). Alternate type and depth (1.1–1.3) from sentence to sentence:
-  still, a hard punch (a set scale from the sentence's first frame), a slow push-in (~1.06–1.1 across
-  the sentence; suits a question that builds tension), or a fast hit (in ~0.1 s) on the
-  start of a key *phrase* of 2–5 words, held to the sentence's end. Pick each move from what the line
+  a move only to a sentence it reinforces (a hook or reveal building curiosity, a resolve, a punchline);
+  most hold still at the clip's framing, stepped between ~1.0 and ~1.1 at each cut so a jump cut reads
+  as a cut. Set moves on the track's `transform` so a cut inside the sentence keeps one running
+  (a move never changes mid-sentence). Vary type and depth (1.1–1.3): a hard punch (a set scale from
+  the sentence's first frame), a slow push-in (~1.06–1.1 across the sentence, eased `ease`; suits a
+  question that builds tension), or a fast push on the start of a key *phrase* of 2–5 words, over
+  ~0.35–0.6 s eased `out`, held to the sentence's end; a hook or reveal can chain a slow push into a fast one. Pick each move from what the line
   means (a calm line gets a slow push or none; a shock or a punchline gets the hit), and let moves flow:
   a slow push carries straight on from a fast hit (a stop, then a start, reads as a bug), never more than
   one change of move in ~1.5 s, and a line that recurs (the same excuse, the same joke) gets the same move
@@ -152,7 +161,10 @@ across each join.
   move, a reveal, a list item) on a line that is a joke or a hit, never as decoration or on a calm line, and goes when what it marks goes or moves (`check` flags one left
   marking nothing). Time each effect from its peak (**generate-sfx**, Place). The music sits at one
   flat level (**add-music**); `moves` lists where the picture moves, for effects on actions.
-  A noisy or mumbled voice: **generate-voice** (`isolate`, `patch`). With no music (ASMR), every
+  A noisy or mumbled voice: **generate-voice** (`isolate`, `patch`). A patched or cloned line sits in the edit dry
+  and is matched there: `voice-match --clip <it> --ref <the speaker's own take>` writes its eq, compression, room
+  echo and volume until each band is within ~2 dB, and a looped `audio` clip of the take's room tone (a pause in it)
+  runs quietly under it. With no music (ASMR), every
   shot plays its own sound, voices included; a voice comes out only where it fights the text, with
   another shot's handling sound under it. Even out the shots' levels (`volume` in dB): a cream going on
   is often ~25 dB under a machine.
@@ -166,7 +178,8 @@ across each join.
   bottom ~35% (so no text below y ~1250), with room to spare — about 90 px inside the zone on every
   side (no text above y ~375), text blocks at most ~880 px wide (a hook may run a little wider, ~960 px, to stay at 3 lines without shrinking) — and clear of the face and the product. When it won't all fit, the
   safe zone wins, then the face and product, and size gives way: shrink a graphic before moving it
-  out (`check` flags anything outside the zone). Never zoom or shift a shot to make room for text alone;
+  out (`check` flags anything outside the zone). An end card centers as one group (headline, product, line) in the
+  4:5 crop, with even space above and below. Never zoom or shift a shot to make room for text alone;
   move the text (over the legs, low in the zone) instead. An ad built on visual proof (photos, review cards,
   diagrams) keeps the top ~40% for its text and visuals: frame her talking shots lower and centered (`scale`
   ~1.25, the top edge held at the frame's top, `x` on her face) so they never cover her face. No text repeats what other text on screen already

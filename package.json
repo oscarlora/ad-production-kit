@@ -8,13 +8,14 @@
   "scripts": {
     "studio": "npm run dev --prefix studio"
   },
-  "description": "Shared generation + sync tooling for Ad Production Kit. AI SDK deps (ai, @ai-sdk/gateway, undici): the optional Vercel AI Gateway fallback. @huggingface/transformers: the media library's local search vectors.",
+  "description": "Shared generation + sync tooling for Ad Production Kit. AI SDK deps (ai, @ai-sdk/gateway, undici): the optional Vercel AI Gateway fallback. @huggingface/transformers: the media library's local search vectors. onnxruntime-node (also under transformers): its local sound labels.",
   "license": "MIT",
   "dependencies": {
     "@ai-sdk/gateway": "^4.0.110",
     "@huggingface/transformers": "^4.3.1",
     "ai": "^7.0.137",
     "esbuild": "^0.28.2",
+    "onnxruntime-node": "^1.30.0",
     "playwright-core": "^1.64.0",
     "undici": "^8.11.2"
   }

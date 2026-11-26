@@ -6,7 +6,7 @@ import { Fragment, useEffect, useRef, useState } from 'react';
 import { fileUrl } from '../../lib/client/api.js';
 import { when } from '../../lib/client/format.js';
 import { isTyping } from '../../lib/client/hooks.js';
-import { IcCal, IcCamera, IcChip, IcClock, IcCut, IcEye, IcFile, IcFilm, IcFrame, IcGrid, IcImage, IcLeft, IcMotion, IcPlay, IcQuote, IcRight, IcServer, IcSound, IcSpark, IcText, IcX } from '../icons.js';
+import { IcCal, IcCamera, IcChip, IcClock, IcCut, IcEye, IcEyeOff, IcFile, IcFilm, IcFrame, IcGrid, IcImage, IcLeft, IcMotion, IcPlay, IcQuote, IcRight, IcServer, IcSound, IcSpark, IcText, IcX } from '../icons.js';
 import Markdown, { Inline } from './Markdown.js';
 import Player from '../Player.js';
 
@@ -43,14 +43,15 @@ function Peek({ peek }) {
   return <img className="gen__peek" src={peek.src} alt="" style={{ left, top, width: w }} />;
 }
 
-// How a frame or clip was generated (its sidecar); nothing without one. fold: closed under a Details toggle.
-function GenInfo({ ws, brand, label, gen, shots, fold }) {
+// How a frame or clip was generated (its sidecar); nothing without one. fold: closed under a Details toggle;
+// bare: no heading (the caller has its own toggle).
+export function GenInfo({ ws, brand, label, gen, shots, fold, bare, open }) {
   const [peek, setPeek] = useState(null);
   if (!gen) return null;
   const Box = fold ? 'details' : 'section';
   return (
     <Box className={`gen${fold ? ' gen--fold' : ''}`} aria-label={`${label} generation`}>
-      {fold ? <summary className="eyebrow">{label}</summary> : <div className="eyebrow">{label}</div>}
+      {fold ? <summary className="eyebrow">{label}</summary> : !bare && <div className="eyebrow">{label}</div>}
       <table className="gen__table">
         <tbody>
           {genRows(gen, shots).map(([Icon, k, v]) => (
@@ -60,7 +61,7 @@ function GenInfo({ ws, brand, label, gen, shots, fold }) {
             <tr>
               <th scope="row"><IcText />Prompt</th>
               <td>
-                <details className="disclosure">
+                <details className="disclosure" open={open}>
                   <summary>{gen.prompt.length.toLocaleString()} characters</summary>
                   <div className="disclosure__body">{gen.prompt}</div>
                 </details>
@@ -171,25 +172,58 @@ function ShotCard({ ws, brand, shot }) {
 }
 
 // Any generated image a step shows (a draft, a final, a sheet, a look) as a frame's card: its name, the picture at its own
-// ratio (click opens it), the step's actions (children), and how it was made, folded. A file without a sidecar shows
-// its prompt file (promptText) instead.
+// ratio (click opens it), a Details button (left) that shows how it was made, the step's actions (children, right). A file
+// without a sidecar shows its prompt file (promptText) instead.
 export function ImageCard({ ws, brand, name, title, file, gen, promptText, thread, onOpen, children }) {
   const [ratio, setRatio] = useState(null);
+  const [details, setDetails] = useState(false);
   const src = fileUrl(ws, brand, file.p, file.v);
   return (
     <article className="sb-card sb-card--file" aria-label={title || name}>
       <div className="sb-card__head"><span className="sb-card__name" title={title}>{name}</span></div>
-      <button type="button" className="sb-media sb-media--open" style={ratio ? { aspectRatio: ratio } : undefined} onClick={onOpen} aria-label={`Open ${title || name}`}>
-        <img src={src} alt="" loading="lazy" onLoad={(e) => setRatio(e.target.naturalWidth / e.target.naturalHeight)} />
-      </button>
+      {file.type === 'video' ? (
+        <div className="sb-media" style={ratio ? { aspectRatio: ratio } : undefined}>
+          <Player src={src} label={title || name} onLoadedMetadata={(e) => setRatio(e.target.videoWidth / e.target.videoHeight)} />
+        </div>
+      ) : (
+        <button type="button" className="sb-media sb-media--open" style={ratio ? { aspectRatio: ratio } : undefined} onClick={onOpen} aria-label={`Open ${title || name}`}>
+          <img src={src} alt="" loading="lazy" onLoad={(e) => setRatio(e.target.naturalWidth / e.target.naturalHeight)} />
+        </button>
+      )}
       {(children || gen || promptText || thread) && (
         <div className="sb-card__body">
-          {children && <div className="sb-card__acts">{children}</div>}
+          {(children || gen) && (
+            <div className="sb-card__acts">
+              {gen && <button type="button" className="btn btn--mini" aria-expanded={details} onClick={() => setDetails(!details)}>{details ? <><IcEyeOff />Hide details</> : <><IcEye />Show details</>}</button>}
+              <span className="sb-card__acts-end">{children}</span>
+            </div>
+          )}
+          {details && <GenInfo ws={ws} brand={brand} label="Details" gen={gen} bare />}
           {thread}
-          <GenInfo ws={ws} brand={brand} label="Details" gen={gen} fold />
           {!gen && promptText}
         </div>
       )}
+    </article>
+  );
+}
+
+// A generation not run yet (a plan): its source video (or first reference) as the picture, then everything it would
+// send, open, so the user checks it before credits are spent.
+export function PlanCard({ ws, brand, name, gen, children }) {
+  const src = gen?.refs.find((r) => r.type === 'video' && r.p) || gen?.refs.find((r) => r.type === 'image' && r.p);
+  const href = src && fileUrl(ws, brand, src.p, src.v);
+  return (
+    <article className="sb-card sb-card--file sb-card--plan" aria-label={name}>
+      <div className="sb-card__head"><span className="sb-card__name">{name}</span><small className="sb-card__tag">Not generated</small></div>
+      {href && (
+        <div className="sb-media" style={{ aspectRatio: String(gen.params.aspect || '9:16').replace(':', ' / ') }}>
+          {src.type === 'video' ? <Player src={href} label={name} /> : <img src={href} alt="" loading="lazy" />}
+        </div>
+      )}
+      <div className="sb-card__body">
+        <div className="sb-card__acts"><span className="sb-card__acts-end">{children}</span></div>
+        <GenInfo ws={ws} brand={brand} label="Plan" gen={gen} bare open />
+      </div>
     </article>
   );
 }

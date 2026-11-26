@@ -11,16 +11,15 @@ style. Time from the rendered audio, not the script.
 ## 1. Transcribe
 
 `node tools/transcribe-media.mjs --in <voiceover or cut> --words` → word timestamps (flags in `--help`).
-A song uses its Suno timing file (`<out>.timing.json` from `tools/edit-song.py`, e.g.
-`music/song-final.mp3.timing.json`; **make-ai-song**).
+A song uses its timing file instead (`<out>.timing.json` from `tools/edit-song.py`, e.g.
+`music/song-final.mp3.timing.json`: Whisper's times on the lyrics' words; **make-ai-song**).
 
 - Words run on the **timeline clock**: a voiceover placed at 0 already is; otherwise transcribe an
   export of the cut.
 - Words and their times come from local Whisper (`whisper-cli`, installed by setup); they replace
-  Gemini's transcript text. **No kie key** for the
-  transcript (the tool exits with a SKIP)? Use line-level timing: find the speech bounds
-  with `ffmpeg`'s `silencedetect`, spread the script's lines across them as caption lines without
-  word times, and tell the user the timings are approximate.
+  Gemini's transcript text. **No sunra key** for the transcript (the tool exits with a SKIP)? Use
+  line-level timing: find the speech bounds with `ffmpeg`'s `silencedetect`, spread the script's
+  lines across them as caption lines without word times, and tell the user the timings are approximate.
 
 ## 2. Group into lines
 

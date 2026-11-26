@@ -113,8 +113,8 @@ instead. Studio shows each sheet as a card with its prompt and references.
    character (varied in age, build and skin tone when the brief asks), one per recurring setting and
    one per prop that must match. A setting sheet is its four sides as a 2×2 grid, seen from the
    middle of the space in the same light (front, right, back, left), so no frame invents a wall it
-   hasn't seen; a frame prompt names the panel its shot faces. A prop sheet is a 2×2 grid of front,
-   back, side and top.
+   hasn't seen. A prop sheet is a 2×2 grid of front, back, side and top. Crop each into one file per
+   panel (`sheets/<name>-front.png`, …) and pass the ones a shot uses (**write-prompt**).
 3. **Props that stand for an idea carry their word** when a word reads faster than a symbol (jars
    labeled FOCUS, ENERGY, SLEEP, spelled exactly as given). Otherwise no text on sheets.
 4. **The product is never generated:** crop it into `sheets/product.png` (**write-prompt**'s product
@@ -163,8 +163,6 @@ follow **write-prompt**'s "How a model reads a prompt".
   camera side, eyelines, wardrobe, props, light) and against step 2's one-story rules, and flag what's
   off to the user.
 - No text beyond prop labels and the product.
-- A grid sheet as a reference can leak its panel line into the frame: ask for "one single continuous
-  picture from one camera".
 
 ## 6. Clips
 

@@ -6,6 +6,7 @@ import { useEffect, useRef, useState } from 'react';
 import { apiBase, fileUrl } from '../../lib/client/api.js';
 import { clock } from '../../lib/client/format.js';
 import { IcPause, IcPlay, IcSound } from '../icons.js';
+import { sheetsOf } from '../Player.js';
 import Thumb from '../Thumb.js';
 
 // A media library seen from an ad: the brand's (inputs/media) or the shared one. Its records are read once.
@@ -16,7 +17,7 @@ export function mediaSource(ws, brand, shared) {
   return {
     list: () => (recs ||= fetch(`${apiBase(ws, brand)}/media${shared ? '?shared' : ''}`).then((r) => r.json()).then((j) => j.records || [])),
     thumb: (rec) => fileUrl(ws, brand, `${base}_catalog/thumbs/${rec.id}.jpg`),
-    sprites: (rec) => rec.file.type === 'video' && rec.sprites && { ...rec.sprites, url: fileUrl(ws, brand, base + rec.sprites.sheet) },
+    sprites: (rec) => rec.file.type === 'video' && rec.sprites && { ...rec.sprites, urls: sheetsOf(rec.sprites).map((s) => fileUrl(ws, brand, base + s)) },
     play: (rec) => fileUrl(ws, brand, base + rec.file.name),
     src: (rec) => `../../${base}${rec.file.name}`,
   };

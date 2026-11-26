@@ -4,7 +4,7 @@
 // so they match Studio's preview frame for frame.
 
 import { createServer } from 'node:http';
-import { createReadStream, existsSync, mkdirSync, openSync, readFileSync, readdirSync, statSync, writeFileSync, writeSync, closeSync, watch } from 'node:fs';
+import { createReadStream, existsSync, mkdirSync, openSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync, writeSync, closeSync, watch } from 'node:fs';
 import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import { tmpdir } from 'node:os';
 import { brandDirFrom, cachedFile, catalogPaths, die, ffprobeJson, isCached, loudness, machine, markEditing, mimeOf, parseArgs, PREVIEW_PX, readEditing, readRecords, round, run, runAsync, sessionId, typeOf, usage, videoPreviewCmd, videoPreviewOpts, warmPreviews } from './lib/catalog.mjs';
@@ -15,6 +15,7 @@ import { fetchMissing } from './lib/r2.mjs';
 import { pullShared, pushShared, refreshShare } from './lib/share.mjs';
 import { AD_HEAD } from '../studio/lib/client/format.js';
 import { hear, vocabulary } from './lib/transcribe.mjs';
+import { EQ_BANDS as BANDS, EQ_Q } from '../studio/engine/audio.js';
 
 const HELP = `edit-video.mjs — an ad's edit document (outputs/<ad>/edit.json)
 
@@ -78,6 +79,12 @@ const HELP = `edit-video.mjs — an ad's edit document (outputs/<ad>/edit.json)
   audio    <edit.json> [--from s] [--to s] [--out <wav>] [--transcribe]   the mix alone, no picture: check a change
                                                   by ear; --transcribe prints its words on the timeline clock (local Whisper)
   frames   <edit.json> --at 1,4.5,9 [--out <png>] [--scale 0.5]   a contact sheet of those moments
+  voice-match <edit.json> --clip <name> --ref <name> [--tolerance 2] [--decay s] [--wet -17]
+                                                  match a patched or cloned voice clip to the speaker's own take (--ref):
+                                                  eq bands toward its spectrum (100 Hz–8 kHz, until each is within
+                                                  --tolerance dB), light compression, its room's echo (decay measured
+                                                  from how its words die away), and its loudness; measured on the
+                                                  engine's own renders, so the preview and the export play the result
   captions <edit.json> --words <transcript.json|timing.json> [--max 3] [--track Captions] [--from s] [--to s]
                                                   word-timed caption lines into the track's captions clip
                                                   (breaks at punctuation, pauses and a song's lyric lines)
@@ -87,7 +94,7 @@ const HELP = `edit-video.mjs — an ad's edit document (outputs/<ad>/edit.json)
                                                   (to place sound effects on actions)
   duck     <edit.json> --track Music --words <transcript.json> [--speaker S1] [--db -10]
                                                   volume keyframes: the track dips while they speak
-  comments <ad folder> [--wait] [--take] [--done <id> --reply "…" --span 12.4-15]   review comments left in Studio
+  comments <ad folder> [--wait] [--take] [--done <id> --reply "…" --span 12.4-15 --quote "…"]   review comments left in Studio
                                                   or on a review link (share-ads.mjs: checked every 20 s, with by,
                                                   the reviewer's name; --done sends the reply back to it):
                                                   open ones print as JSON with what was on screen and a contact
@@ -101,6 +108,8 @@ const HELP = `edit-video.mjs — an ad's edit document (outputs/<ad>/edit.json)
                                                   --wait blocks until there is one. They go only to the session
                                                   editing the ad (lib/catalog.mjs markEditing); any command that changes
                                                   an ad another session holds stops: --take takes it, on the user's yes.
+                                                  A .md comment's quote follows its text as you rewrite it (Studio lights it
+                                                  up from the thread); --quote sets it when the new text is elsewhere.
                                                   --done marks one done with the changed stretch, which Studio's
                                                   Watch change button plays; an edit comment done with no --reply (nothing
                                                   else changed) goes straight to the history
@@ -125,6 +134,9 @@ Document (times are seconds on the timeline clock; any number marked * also take
            transition: { type, dur (0.4), dir, ease, color } into it from the clip before it on its track,
            centered on the cut: cut | fade | dip | slide | push | wipe (dir left|right|up|down) | zoom | blur | flip
     audio  src, in, rate, volume* (dB), fadeIn, fadeOut, loop
+  Clips that sound (audio, video): eq [[Hz, dB, Q (1.4)], …] (peaking bands), compress (true | { threshold (-24),
+    ratio (3), knee (6), attack (0.005), release (0.15) }), room { decay (s, the room's RT60), wet (dB) } (a
+    synthetic room's echo after the volume); \`voice-match\` writes them
     image  src, fit, grade
     text   text ("line\\nwith {accent} words and {any color|#FF3B30}"), style,
            reveal: true | { each (0.07), dur (0.35), delay (0.1) } (the words pop in one by one)
@@ -701,6 +713,127 @@ async function audioCmd(p) {
   console.log((await hear(out)).map((w) => `${round(w.start + from)} ${w.word}`).join('\n'));
 }
 
+// ---------- voice-match ----------
+// A patched or cloned voice clip matched to the speaker's own recording (another clip), in the document: eq bands toward
+// the reference's spectrum, light compression, the reference room's echo and its loudness. Both are measured on the
+// engine's own renders of each clip alone, so what it writes is what the preview and the export play.
+
+// A 16-bit PCM WAV (the audio command's) as mono samples.
+function readWav(path) {
+  const b = readFileSync(path), ch = b.readUInt16LE(22), rate = b.readUInt32LE(24);
+  let o = 12;
+  while (o < b.length && b.toString('ascii', o, o + 4) !== 'data') o += 8 + b.readUInt32LE(o + 4);
+  const n = Math.floor(b.readUInt32LE(o + 4) / (2 * ch)), x = new Float32Array(n);
+  for (let i = 0; i < n; i++) { let v = 0; for (let c = 0; c < ch; c++) v += b.readInt16LE(o + 8 + (i * ch + c) * 2); x[i] = v / ch / 32768; }
+  return { x, rate };
+}
+
+function fft(re, im) {
+  const n = re.length;
+  for (let i = 1, j = 0; i < n; i++) {
+    let bit = n >> 1;
+    for (; j & bit; bit >>= 1) j ^= bit;
+    j ^= bit;
+    if (i < j) { [re[i], re[j]] = [re[j], re[i]]; [im[i], im[j]] = [im[j], im[i]]; }
+  }
+  for (let len = 2; len <= n; len <<= 1) {
+    const a = (-2 * Math.PI) / len;
+    for (let i = 0; i < n; i += len) for (let k = 0; k < len / 2; k++) {
+      const wr = Math.cos(a * k), wi = Math.sin(a * k), p = i + k, q = p + len / 2;
+      const tr = re[q] * wr - im[q] * wi, ti = re[q] * wi + im[q] * wr;
+      re[q] = re[p] - tr; im[q] = im[p] - ti; re[p] += tr; im[p] += ti;
+    }
+  }
+}
+
+const dB = (pow) => 10 * Math.log10(pow + 1e-12);
+const pct = (xs, q) => [...xs].sort((a, b) => a - b)[Math.min(xs.length - 1, Math.floor(q * xs.length))];
+
+// Band levels (dB) and the overall level over the speech: frames within 20 dB of the loudest.
+function spectrum({ x, rate }) {
+  const N = 4096, half = Math.sqrt(BANDS[1] / BANDS[0]), frames = [];
+  for (let s = 0; s + N <= x.length; s += N / 2) { let e = 0; for (let i = s; i < s + N; i++) e += x[i] * x[i]; frames.push([s, e / N]); }
+  if (!frames.length) die('the clip is too short to measure');
+  const floor = dB(pct(frames.map((f) => f[1]), 0.95)) - 20, speech = frames.filter((f) => dB(f[1]) > floor);
+  const pow = BANDS.map(() => 0);
+  for (const [s] of speech) {
+    const re = new Float64Array(N), im = new Float64Array(N);
+    for (let i = 0; i < N; i++) re[i] = x[s + i] * (0.5 - 0.5 * Math.cos((2 * Math.PI * i) / N));
+    fft(re, im);
+    BANDS.forEach((f, b) => { for (let k = Math.ceil((f / half) * N / rate); k <= Math.floor((f * half) * N / rate); k++) pow[b] += re[k] ** 2 + im[k] ** 2; });
+  }
+  return { bands: pow.map((v) => dB(v / speech.length)), level: dB(speech.reduce((a, f) => a + f[1], 0) / speech.length) };
+}
+
+// The room's decay (RT60, s): how fast the speaker's words die away, the median slope of the envelope's falls.
+function roomDecay({ x, rate }) {
+  const hop = Math.round(rate / 100), env = [];
+  for (let s = 0; s + hop <= x.length; s += hop) { let e = 0; for (let i = s; i < s + hop; i++) e += x[i] * x[i]; env.push(dB(e / hop)); }
+  const top = pct(env, 0.95), slopes = [];
+  for (let i = 1; i < env.length; i++) {
+    if (env[i - 1] < top - 12 || env[i] >= env[i - 1]) continue;
+    let j = i;
+    while (j + 1 < env.length && env[j + 1] < env[j] + 1 && env[i - 1] - env[j + 1] < 30) j++;
+    if (j - i >= 5 && env[i - 1] - env[j] > 10) slopes.push((env[j] - env[i - 1]) / ((j - i + 1) / 100));
+    i = j;
+  }
+  if (!slopes.length) return 0.3;
+  return Math.min(1, Math.max(0.15, -60 / pct(slopes, 0.5)));
+}
+
+// A peaking band's gain (dB) at f: the RBJ biquad Web Audio runs.
+function bandAt(f, [f0, g, q = EQ_Q], rate) {
+  const A = 10 ** (g / 40), w0 = (2 * Math.PI * f0) / rate, al = Math.sin(w0) / (2 * q), cw = Math.cos(w0), w = (2 * Math.PI * f) / rate;
+  const h = (c0, c1, c2) => { const re = c0 + c1 * Math.cos(w) + c2 * Math.cos(2 * w), im = -(c1 * Math.sin(w) + c2 * Math.sin(2 * w)); return re * re + im * im; };
+  return 10 * Math.log10(h(1 + al * A, -2 * cw, 1 - al * A) / h(1 + al / A, -2 * cw, 1 - al / A));
+}
+
+// The gains whose stacked response meets `want` at the band centers, solved in damped steps: overlapping bands add up,
+// and correcting each by its full error overshoots and oscillates. Cuts go deeper than boosts, which bring up noise.
+function solveEq(want, rate) {
+  const g = BANDS.map(() => 0), resp = () => BANDS.map((f) => BANDS.reduce((a, f0, j) => a + bandAt(f, [f0, g[j]], rate), 0));
+  for (let k = 0; k < 60; k++) { const r = resp(); BANDS.forEach((_, i) => { g[i] = Math.max(-24, Math.min(12, g[i] + 0.4 * (want[i] - r[i]))); }); }
+  return g;
+}
+
+// A clip alone, at 0, through the engine (its track's volume, no loudness target).
+async function renderAlone(p, c, tr, out) {
+  const doc = readDoc(p), tmp = join(dirname(p), `.voice-match-${process.pid}.json`);
+  const clip = { ...c, at: 0, end: r3(endOf(c) - (c.at ?? 0)), ...(keyed(c.volume) && { volume: val(c.volume, c.at ?? 0, 0) }) };
+  writeFileSync(tmp, JSON.stringify({ size: doc.size, fps: doc.fps, loudness: null, tracks: [{ name: 'alone', volume: typeof tr.volume === 'number' ? tr.volume : 0, clips: [clip] }] }));
+  try { await runPage(tmp, { mode: 'audio' }, out); } finally { rmSync(tmp, { force: true }); }
+  return readWav(out);
+}
+
+async function voiceMatchCmd(p) {
+  if (!args.clip || !args.ref) die('--clip <name> --ref <name> are required');
+  const doc = readDoc(p, true), tol = +(args.tolerance || 2);
+  const find = (nm) => { for (const tr of doc.tracks || []) for (const c of tr.clips || []) if (c.name === nm) return { c, tr }; return die(`no clip named "${nm}"`); };
+  const { c, tr } = find(String(args.clip)), ref = find(String(args.ref));
+  const dir = join(tmpdir(), 'ad-production-kit-edit');
+  mkdirSync(dir, { recursive: true });
+  const R = await renderAlone(p, ref.c, ref.tr, join(dir, 'match-ref.wav')), want = spectrum(R);
+  const decay = args.decay ? +args.decay : roomDecay(R);
+  console.error(`reference "${ref.c.name}": room decay ${round(decay, 2)} s`);
+  delete c.eq;
+  Object.assign(c, { compress: true, room: { decay: round(decay, 2), wet: args.wet != null ? +args.wet : -17 }, volume: typeof c.volume === 'number' ? c.volume : 0 });
+  let target = BANDS.map(() => 0), off = [], loud = 0;
+  for (let pass = 1; pass <= 6; pass++) {
+    const got = spectrum(await renderAlone(p, c, tr, join(dir, 'match-clip.wav')));
+    off = BANDS.map((_, i) => (want.bands[i] - want.level) - (got.bands[i] - got.level));
+    loud = want.level - got.level;
+    console.error(`pass ${pass}: level ${loud >= 0 ? '+' : ''}${round(loud, 1)} dB · bands off by up to ${round(Math.max(...off.map(Math.abs)), 1)} dB`);
+    if ((Math.max(...off.map(Math.abs)) <= tol && Math.abs(loud) <= 0.5) || pass === 6) break;
+    c.volume = round(c.volume + loud, 1);
+    target = target.map((t, i) => t + 0.7 * off[i]); // damped across passes too
+    const g = solveEq(target, R.rate);
+    c.eq = BANDS.map((f, i) => [f, round(g[i], 1)]);
+  }
+  saveDoc(p, doc);
+  console.log(`"${c.name}": volume ${c.volume} dB · eq ${(c.eq || []).map(([f, g]) => `${f} Hz ${g > 0 ? '+' : ''}${g}`).join(', ') || 'flat'} · compress · room ${c.room.decay} s at ${c.room.wet} dB`);
+  console.log(`bands off by ${off.map((o) => round(o, 1)).join(' ')} dB (${BANDS.join(' ')} Hz)`);
+}
+
 async function framesCmd(p) {
   if (!args.at) die('--at <seconds,seconds,…> is required');
   const out = args.out ? resolve(args.out) : join(tmpdir(), 'ad-production-kit-edit', `frames-${Date.now()}.png`);
@@ -868,6 +1001,50 @@ function onScreen(doc, t, to = t) {
   return out;
 }
 
+// A .md comment's quote follows its text as the file changes: each run compares the file with the copy kept when this
+// tool last saw it (comments/.text/), and a quote no longer in it moves to what its line became. Studio finds a thread's
+// text by its quote.
+const plain = (t) => t.replace(/\*\*|__|`/g, '').replace(/\s+/g, ' ').trim();
+const wordSet = (t) => new Set(t.toLowerCase().match(/[\p{L}\p{N}']+/gu) || []);
+function lineHunks(a, b) { // the runs of a's lines replaced by runs of b's: [[a0, a1, b0, b1]]
+  const L = Array.from({ length: a.length + 1 }, () => new Int32Array(b.length + 1));
+  for (let i = a.length - 1; i >= 0; i--) for (let j = b.length - 1; j >= 0; j--) L[i][j] = a[i] === b[j] ? L[i + 1][j + 1] + 1 : Math.max(L[i + 1][j], L[i][j + 1]);
+  const out = [];
+  let i = 0, j = 0, h = null;
+  while (i < a.length || j < b.length) {
+    if (i < a.length && j < b.length && a[i] === b[j]) { if (h) { out.push(h); h = null; } i++; j++; continue; }
+    h ||= [i, i, j, j];
+    if (j < b.length && (i >= a.length || L[i][j + 1] >= L[i + 1][j])) h[3] = ++j; else h[1] = ++i;
+  }
+  if (h) out.push(h);
+  return out;
+}
+function followQuotes(ad, comments, save) {
+  const files = [...new Set(comments.filter((c) => c.file?.endsWith('.md') && c.quote && c.status !== 'approved').map((c) => c.file))];
+  for (const file of files) {
+    const path = join(ad, file), keep = join(ad, 'comments', '.text', file.replace(/[\\/]/g, '__'));
+    if (!existsSync(path)) continue;
+    const now = readFileSync(path, 'utf8');
+    if (existsSync(keep)) {
+      const was = readFileSync(keep, 'utf8').split('\n'), is = now.split('\n'), text = plain(now), hunks = lineHunks(was, is);
+      for (const c of comments.filter((x) => x.file === file && x.quote && x.status !== 'approved')) {
+        const seg = c.quote.split(/\s*\n\s*/).find((x) => x.length > 1) || '';
+        if (!seg || text.includes(plain(seg))) continue;
+        const i = was.findIndex((l) => plain(l).includes(plain(seg))), h = i >= 0 && hunks.find(([a0, a1]) => i >= a0 && i < a1);
+        if (!h || h[2] === h[3]) continue; // not found, or deleted
+        // A table cell: the same column of the row in its place; prose: the new line sharing most of its words.
+        const cells = (l) => l.split('|').slice(1, -1), col = was[i].trim().startsWith('|') ? cells(was[i]).findIndex((x) => plain(x).includes(plain(seg))) : -1;
+        const want = wordSet(c.quote), score = (t) => [...wordSet(t)].filter((w) => want.has(w)).length, lines = is.slice(h[2], h[3]);
+        const to = col >= 0 ? plain(cells(lines[Math.min(i - h[0], lines.length - 1)])[col] || '')
+          : plain(lines.reduce((x, y) => (score(y) > score(x) ? y : x), lines[Math.min(i - h[0], lines.length - 1)]));
+        if (to) save({ ...c, quote: to });
+      }
+    }
+    mkdirSync(dirname(keep), { recursive: true });
+    writeFileSync(keep, now);
+  }
+}
+
 async function commentsCmd(dir) {
   const ad = resolve(dir || '.'), cdir = join(ad, 'comments');
   const read = () => (existsSync(cdir) ? readdirSync(cdir).filter((f) => f.endsWith('.json')).map((f) => { try { return JSON.parse(readFileSync(join(cdir, f), 'utf8')); } catch { return null; } }).filter(Boolean) : []);
@@ -875,10 +1052,11 @@ async function commentsCmd(dir) {
   const synced = [];
   const save = (c) => { writeFileSync(join(cdir, `${c.id}.json`), JSON.stringify(c, null, 1) + '\n'); if (c.share) synced.push(pushShared(ad, c).catch((e) => console.error(`WARN: the review link didn't get ${c.id}: ${e.message}`))); };
   if (args.done) {
+    followQuotes(ad, read(), save);
     const c = read().find((x) => x.id === args.done) || die(`no comment ${args.done}`);
     const span = args.span && String(args.span).split('-').map(Number);
     if (span && (span.length !== 2 || !span.every(Number.isFinite))) die('--span is <from>-<to> in seconds');
-    save({ ...c, status: c.edit && !args.reply ? 'approved' : 'done', ...(args.reply && { reply: String(args.reply) }), ...(span && { span }) });
+    save({ ...c, status: c.edit && !args.reply ? 'approved' : 'done', ...(args.reply && { reply: String(args.reply) }), ...(span && { span }), ...(args.quote && { quote: String(args.quote) }) });
     await Promise.all(synced);
     return console.log(`done: ${c.id}`);
   }
@@ -902,6 +1080,7 @@ async function commentsCmd(dir) {
   }
   open.sort((a, b) => a.t - b.t);
   for (const c of open) save({ ...c, status: 'seen' });
+  followQuotes(ad, read(), save); // the text as the agent starts on these
   await Promise.all(synced);
   // Each comment with what was on screen, and one sheet of their frames with the marked spots outlined.
   // A comment on a .md (file, quote) or an image (file, box) needs no frame.
@@ -1056,7 +1235,7 @@ function stabilizeCmd(p) {
 }
 
 const p = target && resolve(target);
-const cmds = { check, previews: previewsCmd, place: placeCmd, track: trackCmd, stabilize: stabilizeCmd, cut: cutCmd, move: moveCmd, unstack: unstackCmd, recut: recutCmd, tighten: tightenCmd, reframe: reframeCmd, export: exportCmd, audio: audioCmd, frames: framesCmd, captions: captionsCmd, match: matchCmd, moves: movesCmd, duck: duckCmd, comments: commentsCmd };
+const cmds = { check, previews: previewsCmd, place: placeCmd, track: trackCmd, stabilize: stabilizeCmd, cut: cutCmd, move: moveCmd, unstack: unstackCmd, recut: recutCmd, tighten: tightenCmd, reframe: reframeCmd, export: exportCmd, audio: audioCmd, frames: framesCmd, captions: captionsCmd, match: matchCmd, moves: movesCmd, duck: duckCmd, 'voice-match': voiceMatchCmd, comments: commentsCmd };
 if (!cmds[cmd]) usage(HELP);
 // Library originals left in the cloud (a light pull) download before anything reads them.
 if (cmd !== 'comments' && cmd !== 'previews' && existsSync(p || '')) await fetchMissing((readDoc(p).tracks || []).flatMap((tr) => (tr.clips || []).map((c) => c.src && resolve(dirname(p), c.src))));

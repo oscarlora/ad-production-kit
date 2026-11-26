@@ -24,7 +24,10 @@ let lastId = Date.now(); // not 0: a hot reload restarts the count while old ids
 let activeEditor = null; // the doc last clicked in, which ⌘A selects all of
 const selecting = () => !!window.getSelection()?.toString().trim();
 
-// Ranges of quote in root's blocks and cells (each line of it on its own: a line break isn't in the text).
+const VERSION = /^##\s+V\d+$/i; // a version's heading ("## V2")
+
+// Ranges of quote in root's blocks and cells (each line of it on its own: a line break isn't in the text). When the
+// agent rewrites it, the comments tool moves the quote to the new text (followQuotes).
 function findRanges(root, quote) {
   const out = [];
   for (const el of root.querySelectorAll('.mde__view, .mde__cell')) {
@@ -113,19 +116,22 @@ function spoken(rows, hookAt) {
   const hook = hooks[hookAt] || hooks[0];
   const said = body.filter((x) => !isHook(x) || x.owner === hook)
     .map((x) => ({ i: x.i, owner: x.owner, text: cellText(x.r[col]).replace(/[*_`]/g, '').replace(/\s+/g, ' ').trim() })).filter((x) => x.text);
-  const lines = said.reduce((ls, x, k) => (k && said[k - 1].owner === x.owner ? (ls[ls.length - 1] += ` ${x.text}`) : ls.push(x.text), ls), []), words = lines.flatMap((l) => l.split(' ')).filter((w) => /[\p{L}\p{N}]/u.test(w)).length;
-  const s = Math.round(words / PACE);
+  const lines = said.reduce((ls, x, k) => (k && said[k - 1].owner === x.owner ? (ls[ls.length - 1] += ` ${x.text}`) : ls.push(x.text), ls), []);
   // cells: [row, column] of each line voiced, in order
-  return { words, lines, cells: said.map((x) => [x.i, col]), time: s < 60 ? `${s} s` : `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`, hooks };
+  return { ...measure(lines), cells: said.map((x) => [x.i, col]), hooks };
+}
+// Lines' word count and their time at the voice's pace.
+function measure(lines) {
+  const words = lines.flatMap((l) => l.split(' ')).filter((w) => /[\p{L}\p{N}]/u.test(w)).length, s = Math.round(words / PACE);
+  return { words, lines, time: s < 60 ? `${s} s` : `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}` };
 }
 
-// Karaoke: the voiced words in the script's cells as shown, in order ([{ el, word, from, to }], character offsets in
-// the cell's text); a dialogue label ("FRIEND (OFF CAMERA):") isn't said.
+// Karaoke: the voiced words in the elements as shown (a script's cells, a text's blocks), in order ([{ el, word, from,
+// to }], character offsets in the element's text); a dialogue label ("FRIEND (OFF CAMERA):") isn't said.
 const SAID_LABEL = /\b[A-Z]{2,}(?: [A-Z]{2,})*(?: \([^)]*\))?:\s*/g;
-function saidWords(box, cells) {
+function saidWords(els) {
   const out = [];
-  for (const [r, c] of cells) {
-    const el = box?.querySelector(`.mde__cell[data-r="${r}"][data-c="${c}"]`);
+  for (const el of els) {
     if (!el) continue;
     const text = el.textContent, skip = [...text.matchAll(SAID_LABEL)].map((m) => [m.index, m.index + m[0].length]);
     for (const m of text.matchAll(/\S+/g)) {
@@ -175,6 +181,7 @@ function removeRow(lines, r) {
   }
   return `${name} ${k}`;
 }
+const RENUMBERED = ', and the later ones moved down one. Update what cites their numbers.';
 // A table row's name: its label, else its line number.
 const rowName = (line, r) => tableCells(line)[0].replace(/\*/g, '').trim() || `row ${r}`;
 // The focused block's or cell's text and where it is: "Hook 2 · Line" for a cell, the block's first words otherwise.
@@ -276,6 +283,107 @@ function useGrips(menuFor, onPick) {
 // as rows: a drag from one row into another selects the rows between, and Shift+click extends the selection (or
 // from the cell being edited) to a row. Dragging a header's right edge sets its column's width (a double click
 // clears it), kept in this browser by file, table and column header.
+// A script's or a text's spoken length (words, and the time at the voice's pace) and its voice take: one button
+// generates it, then plays and pauses it with the time; while it plays, the word being said lights up in els() (a
+// script's cells, a text's blocks). One component for every step that shows it (Script, Meta copy).
+function Spoken({ length, els, voice, timeVoice, hookAt, setHookAt }) {
+  // The script's voice take: one button generates it, then plays and pauses it with the time, filling as it plays and
+  // dragged across to go back or forward; a changed script makes the button regenerate. A take already made for this wording is found on load.
+  const [take, setTake] = useState(null); // { key, src } a take, { key, busy }, { key, error }
+  const [play, setPlay] = useState({ on: false, t: 0, dur: 0 });
+  const audio = useRef(null), playNext = useRef(false); // a take just generated plays once it loads
+  const key = length?.lines.join('\n') || '';
+  const stale = take && take.key !== key;
+  useEffect(() => {
+    if (!key || take?.busy) return undefined;
+    const t = setTimeout(() => voice(length.lines, length.hooks.length > 0, true).then((src) => src && setTake({ key, src }), () => {}), 600);
+    return () => clearTimeout(t);
+  }, [key]); // eslint-disable-line react-hooks/exhaustive-deps
+  const onVoice = () => {
+    if (take?.src && !stale) { const a = audio.current; if (a) (a.paused ? a.play() : a.pause()); return; }
+    audio.current?.pause();
+    playNext.current = true;
+    setTake({ key, busy: true });
+    voice(length.lines, length.hooks.length > 0).then((src) => setTake({ key, src }), (e) => setTake({ key, error: String(e.message || e) }));
+  };
+  const seeking = useRef(false); // a drag across the button seeks, so the click that ends it doesn't play or pause
+  const seek = (e) => {
+    const a = audio.current;
+    if (!a || stale || !play.dur || e.button !== 0) return;
+    const r = e.currentTarget.getBoundingClientRect(), x0 = e.clientX;
+    const to = (x) => { a.currentTime = Math.min(1, Math.max(0, (x - r.left) / r.width)) * play.dur; setPlay((p) => ({ ...p, t: a.currentTime })); };
+    const onMove = (ev) => { if (!seeking.current && Math.abs(ev.clientX - x0) < 3) return; seeking.current = true; to(ev.clientX); };
+    const onUp = () => { window.removeEventListener('pointermove', onMove); window.removeEventListener('pointerup', onUp); };
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+  };
+  // While it plays (or sits paused mid-way), the word being said lights up in the table: its times come from the take
+  // itself (timeVoice, once per take), the highlight from a CSS Highlight, so the cells stay as they are.
+  const [times, setTimes] = useState(null);
+  const takeName = take?.src && !stale ? take.src.match(/(?:voice|preview)-[0-9a-f]{10}/)?.[0] : null;
+  useEffect(() => {
+    setTimes(null);
+    if (!takeName || !timeVoice) return undefined;
+    let dead = false;
+    const words = saidWords(els()).map((w) => w.word);
+    if (words.length) timeVoice(takeName, words).then((r) => { if (!dead && r.words?.length === words.length) setTimes(r.words); }, () => {});
+    return () => { dead = true; };
+  }, [takeName]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    if (!times || typeof CSS === 'undefined' || !CSS.highlights) return undefined;
+    let raf = 0, at = -1, cell = null;
+    const show = () => {
+      const a = audio.current, t = a?.currentTime ?? 0;
+      let i = -1;
+      for (let lo = 0, hi = times.length - 1; lo <= hi;) { const m = (lo + hi) >> 1; if (times[m].start <= t) { i = m; lo = m + 1; } else hi = m - 1; }
+      if (!(t > 0)) i = -1;
+      if (i !== at) {
+        at = i;
+        const w = i >= 0 ? saidWords(els())[i] : null, r = w && textRange(w.el, w.from, w.to);
+        if (r) CSS.highlights.set('said', new Highlight(r)); else CSS.highlights.delete('said');
+        if (w && w.el !== cell && a && !a.paused) w.el.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+        cell = w?.el || null;
+      }
+      if (a && !a.paused) raf = requestAnimationFrame(show);
+    };
+    show();
+    return () => { cancelAnimationFrame(raf); CSS.highlights.delete('said'); };
+  }, [times, play.on, play.t]); // eslint-disable-line react-hooks/exhaustive-deps
+  const label = take?.busy ? 'Generating voice…' : stale || !take?.src ? (take?.src ? 'Regenerate voice' : 'Generate voice')
+    : play.on || play.t ? `${clock(play.t)} / ${clock(play.dur)}` : 'Play voice';
+  return (
+    <>
+      <p className="mde__count">
+        <span><IcText />{length.words} words</span>
+        <span>
+          <IcClock />
+          <span>
+            {take?.src && !stale && play.dur ? `${clock(play.dur)} voiced` : `${length.time} estimated`}
+            {length.hooks.length > 0 && <>, with{' '}
+              <Pick value={Math.min(hookAt, length.hooks.length - 1)} options={length.hooks.map((h, i) => [i, h])} onChange={setHookAt} label="Hook" />
+            </>}
+          </span>
+        </span>
+        <button type="button" className="btn btn--mini mde__voice" onClick={(e) => { if (seeking.current) { seeking.current = false; return; } onVoice(e); }} onPointerDown={seek} disabled={take?.busy}
+          aria-label={take?.src && !stale ? (play.on ? 'Pause voice' : 'Play voice') : label} title={take?.src && !stale ? 'Click to play or pause, drag across to go back or forward' : undefined}
+          style={take?.src && !stale && play.dur ? { '--played': `${(play.t / play.dur) * 100}%` } : undefined}>
+          {take?.src && !stale ? (play.on ? <IcPause /> : <IcPlay />) : <IcSound />}<span>{label}</span>
+        </button>
+        {take?.src && (
+          <audio
+            key={take.src} ref={audio} src={take.src} preload="metadata"
+            onPlay={() => setPlay((p) => ({ ...p, on: true }))} onPause={() => setPlay((p) => ({ ...p, on: false }))}
+            onEnded={() => setPlay((p) => ({ ...p, on: false, t: 0 }))}
+            onTimeUpdate={(e) => { const t = e.currentTarget.currentTime; setPlay((p) => ({ ...p, t })); }}
+            onLoadedMetadata={(e) => { setPlay({ on: false, t: 0, dur: e.currentTarget.duration }); if (playNext.current) { playNext.current = false; e.currentTarget.play().catch(() => {}); } }}
+          />
+        )}
+      </p>
+      {take?.error && <p className="mde__error">Could not generate the voice: {take.error}</p>}
+    </>
+  );
+}
+
 function Table({ b, widthsKey, colRe, focus, setFocus, open, change, done, comment, removed, voice, timeVoice, url, grip, zone, isSel, rowSel, rowsAt, pickRows }) {
   const [hover, setHover] = useState({ r: -1, c: -1, grip: false });
   const lines = b.src.split('\n');
@@ -355,70 +463,6 @@ function Table({ b, widthsKey, colRe, focus, setFocus, open, change, done, comme
   const moveCol = (from, to, after) => change(b.id, (src) => mapCols(src, (cells) => move(cells, from, to, after)), true);
   const [hookAt, setHookAt] = useState(0);
   const length = voice && spoken(rows, hookAt);
-  // The script's voice take: one button generates it, then plays and pauses it with the time, filling as it plays and
-  // dragged across to go back or forward; a changed script makes the button regenerate. A take already made for this wording is found on load.
-  const [take, setTake] = useState(null); // { key, src } a take, { key, busy }, { key, error }
-  const [play, setPlay] = useState({ on: false, t: 0, dur: 0 });
-  const audio = useRef(null), playNext = useRef(false); // a take just generated plays once it loads
-  const key = length?.lines.join('\n') || '';
-  const stale = take && take.key !== key;
-  useEffect(() => {
-    if (!key || take?.busy) return undefined;
-    const t = setTimeout(() => voice(length.lines, length.hooks.length > 0, true).then((src) => src && setTake({ key, src }), () => {}), 600);
-    return () => clearTimeout(t);
-  }, [key]); // eslint-disable-line react-hooks/exhaustive-deps
-  const onVoice = () => {
-    if (take?.src && !stale) { const a = audio.current; if (a) (a.paused ? a.play() : a.pause()); return; }
-    audio.current?.pause();
-    playNext.current = true;
-    setTake({ key, busy: true });
-    voice(length.lines, length.hooks.length > 0).then((src) => setTake({ key, src }), (e) => setTake({ key, error: String(e.message || e) }));
-  };
-  const seeking = useRef(false); // a drag across the button seeks, so the click that ends it doesn't play or pause
-  const seek = (e) => {
-    const a = audio.current;
-    if (!a || stale || !play.dur || e.button !== 0) return;
-    const r = e.currentTarget.getBoundingClientRect(), x0 = e.clientX;
-    const to = (x) => { a.currentTime = Math.min(1, Math.max(0, (x - r.left) / r.width)) * play.dur; setPlay((p) => ({ ...p, t: a.currentTime })); };
-    const onMove = (ev) => { if (!seeking.current && Math.abs(ev.clientX - x0) < 3) return; seeking.current = true; to(ev.clientX); };
-    const onUp = () => { window.removeEventListener('pointermove', onMove); window.removeEventListener('pointerup', onUp); };
-    window.addEventListener('pointermove', onMove);
-    window.addEventListener('pointerup', onUp);
-  };
-  // While it plays (or sits paused mid-way), the word being said lights up in the table: its times come from the take
-  // itself (timeVoice, once per take), the highlight from a CSS Highlight, so the cells stay as they are.
-  const [times, setTimes] = useState(null);
-  const takeName = take?.src && !stale ? take.src.match(/(?:voice|preview)-[0-9a-f]{10}/)?.[0] : null;
-  useEffect(() => {
-    setTimes(null);
-    if (!takeName || !timeVoice) return undefined;
-    let dead = false;
-    const words = saidWords(box.current, length.cells).map((w) => w.word);
-    if (words.length) timeVoice(takeName, words).then((r) => { if (!dead && r.words?.length === words.length) setTimes(r.words); }, () => {});
-    return () => { dead = true; };
-  }, [takeName]); // eslint-disable-line react-hooks/exhaustive-deps
-  useEffect(() => {
-    if (!times || typeof CSS === 'undefined' || !CSS.highlights) return undefined;
-    let raf = 0, at = -1, cell = null;
-    const show = () => {
-      const a = audio.current, t = a?.currentTime ?? 0;
-      let i = -1;
-      for (let lo = 0, hi = times.length - 1; lo <= hi;) { const m = (lo + hi) >> 1; if (times[m].start <= t) { i = m; lo = m + 1; } else hi = m - 1; }
-      if (!(t > 0)) i = -1;
-      if (i !== at) {
-        at = i;
-        const w = i >= 0 ? saidWords(box.current, length.cells)[i] : null, r = w && textRange(w.el, w.from, w.to);
-        if (r) CSS.highlights.set('said', new Highlight(r)); else CSS.highlights.delete('said');
-        if (w && w.el !== cell && a && !a.paused) w.el.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
-        cell = w?.el || null;
-      }
-      if (a && !a.paused) raf = requestAnimationFrame(show);
-    };
-    show();
-    return () => { cancelAnimationFrame(raf); CSS.highlights.delete('said'); };
-  }, [times, play.on, play.t]); // eslint-disable-line react-hooks/exhaustive-deps
-  const label = take?.busy ? 'Generating voice…' : stale || !take?.src ? (take?.src ? 'Regenerate voice' : 'Generate voice')
-    : play.on || play.t ? `${clock(play.t)} / ${clock(play.dur)}` : 'Play voice';
   // Enter in a body cell: the text after the cursor moves into the same column of a new row below, which takes the
   // cursor. The new row has no label: it continues the same line (one row per visual).
   const splitRow = (r, c, before, after) => {
@@ -434,7 +478,6 @@ function Table({ b, widthsKey, colRe, focus, setFocus, open, change, done, comme
   };
   // Delete or Backspace in an empty cell of a row with nothing else in it (but its label) deletes the row; a numbered
   // row's later ones move down one, with a comment to fix what cites them. The cursor goes to the row above.
-  const RENUMBERED = ', and the later ones moved down one. Update what cites their numbers.';
   const dropRow = (r, c) => {
     const row = b.src.split('\n')[r];
     if (tableCells(row).slice(1).some((x) => x.trim())) return;
@@ -485,35 +528,7 @@ function Table({ b, widthsKey, colRe, focus, setFocus, open, change, done, comme
           </tbody>
         </table>
       </div>
-      {length && (
-        <p className="mde__count">
-          <span><IcText />{length.words} words</span>
-          <span>
-            <IcClock />
-            <span>
-              {take?.src && !stale && play.dur ? `${clock(play.dur)} voiced` : `${length.time} estimated`}
-              {length.hooks.length > 0 && <>, with{' '}
-                <Pick value={Math.min(hookAt, length.hooks.length - 1)} options={length.hooks.map((h, i) => [i, h])} onChange={setHookAt} label="Hook" />
-              </>}
-            </span>
-          </span>
-          <button type="button" className="btn btn--mini mde__voice" onClick={(e) => { if (seeking.current) { seeking.current = false; return; } onVoice(e); }} onPointerDown={seek} disabled={take?.busy}
-            aria-label={take?.src && !stale ? (play.on ? 'Pause voice' : 'Play voice') : label} title={take?.src && !stale ? 'Click to play or pause, drag across to go back or forward' : undefined}
-            style={take?.src && !stale && play.dur ? { '--played': `${(play.t / play.dur) * 100}%` } : undefined}>
-            {take?.src && !stale ? (play.on ? <IcPause /> : <IcPlay />) : <IcSound />}<span>{label}</span>
-          </button>
-          {take?.src && (
-            <audio
-              key={take.src} ref={audio} src={take.src} preload="metadata"
-              onPlay={() => setPlay((p) => ({ ...p, on: true }))} onPause={() => setPlay((p) => ({ ...p, on: false }))}
-              onEnded={() => setPlay((p) => ({ ...p, on: false, t: 0 }))}
-              onTimeUpdate={(e) => { const t = e.currentTarget.currentTime; setPlay((p) => ({ ...p, t })); }}
-              onLoadedMetadata={(e) => { setPlay({ on: false, t: 0, dur: e.currentTarget.duration }); if (playNext.current) { playNext.current = false; e.currentTarget.play().catch(() => {}); } }}
-            />
-          )}
-        </p>
-      )}
-      {take?.error && <p className="mde__error">Could not generate the voice: {take.error}</p>}
+      {length && <Spoken length={length} els={() => length.cells.map(([r, c]) => box.current?.querySelector(`.mde__cell[data-r="${r}"][data-c="${c}"]`))} voice={voice} timeVoice={timeVoice} hookAt={hookAt} setHookAt={setHookAt} />}
     </div>
   );
 }
@@ -577,6 +592,7 @@ export default function MdEditor({ ws, brand, ad, file, view, script, comments =
   const api = editApi(ws, brand, ad);
   const [doc, setDoc] = useState(null);
   const [focus, setFocusState] = useState(null); // { id } a block, { id, r, c } a table cell
+  const [version, setVersion] = useState(0); // the version tab shown, when "## V1"… headings split the page
   const [error, setError] = useState('');
   const docRef = useRef(null), focusRef = useRef(null), baseRef = useRef(''), timer = useRef(0), written = useRef([]), savedV = useRef(0), editRef = useRef(null), synced = useRef(null);
   const [merged, setMerged] = useState(null); // the file as the server merged it (or found it), to take in
@@ -660,8 +676,9 @@ export default function MdEditor({ ws, brand, ad, file, view, script, comments =
   const removed = (text, where, from) => commentApi({ comment: { file: file.name, quote: from.replace(/\*\*/g, ''), text, edit: { where, from, to: '' }, deleted: true } });
   const deleteRows = (id, lo, hi) => {
     const text = rowsText(id, lo, hi), where = text.split('\n').map((l, i) => rowName(l, lo + i)).join(', ');
-    editRows(id, (l) => l.splice(lo, hi - lo + 1));
-    removed(`You deleted ${where}`, where, text);
+    let gone = '';
+    editRows(id, (l) => { for (let r = hi; r >= lo; r--) gone = removeRow(l, r) || gone; });
+    removed(`You deleted ${where}${gone ? RENUMBERED : ''}`, where, text);
   };
   // A grip's actions; payload kinds: 'block' (from: block id), `row<id>` (from: line), `col<id>` (from: column).
   const menuFor = ({ kind, from }) => {
@@ -860,10 +877,15 @@ export default function MdEditor({ ws, brand, ad, file, view, script, comments =
   const aimAt = (quote) => { setAim({ quote }); setNotesHidden(false); requestAnimationFrame(() => composerRef.current?.focus()); };
   const [line, setLine] = useState([]); // the comments on the row or block clicked last, lit in the list
   const [notesHidden, setNotesHidden] = useStored('ad-production-kit-studio:doc-comments-hidden', false);
+  // Picking a thread goes to its text, on its version's tab when it is on another.
   const pickComment = (n) => {
     setCommentFocus(n.id);
     setLine([]);
-    findRanges(rootRef.current, n.quote || '')[0]?.startContainer.parentElement.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    const go = () => findRanges(rootRef.current, n.quote || '')[0]?.startContainer.parentElement.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    const seg = (n.quote || '').split(/\s*\n\s*/).find((x) => x.length > 1);
+    const at = seg && !findRanges(rootRef.current, n.quote).length ? docRef.current.blocks.findIndex((b) => b.src.replace(/\*\*/g, '').includes(seg)) : -1;
+    const k = at >= 0 ? heads.findLastIndex((h) => h < at) : -1;
+    if (k >= 0 && k !== vAt) { setVersion(k); setTimeout(go, 100); } else go();
   };
 
   // Clicking a block or table cell edits it, and points to the comments on it (on its row, for a cell): those whose
@@ -940,12 +962,30 @@ export default function MdEditor({ ws, brand, ad, file, view, script, comments =
     if (blockKind(src) !== 'text') return false;
     return isTitle(prev) ? pick.test(prev) : !isTitle(src) && !LABELED.test(src) && picked(i - 1);
   };
-  const blocks = doc.blocks.filter((b, i) => !shown || !b.src.trim() || (shown[i] && (pick ? picked(i) : blockKind(b.src) !== 'comment'))); // a new, empty block stays in view
+  // A script's voice take and its word timings (the voice route), for Spoken.
+  const voice = script ? (lines, hook, check) => postJson(`${apiBase(ws, brand)}/voice`, { ad, lines, hook, check }).then((r) => r.p && fileUrl(ws, brand, r.p, r.v)) : null;
+  const timeVoice = script ? (take, words) => postJson(`${apiBase(ws, brand)}/voice`, { ad, take, words }) : null;
+  // Versions: "## V1", "## V2"… headings split the page (Meta copy's versions); tabs show one at a time, with what comes
+  // before the first heading.
+  const heads = doc.blocks.flatMap((b, i) => (VERSION.test(b.src.trim()) ? [i] : []));
+  const vAt = Math.min(version, Math.max(0, heads.length - 1));
+  const inVersion = (i) => heads.length < 2 || i < heads[0] || (i > heads[vAt] && (vAt + 1 >= heads.length || i < heads[vAt + 1]));
+  // A text read aloud (Meta copy's primary text): the text blocks under its "**Primary text**" title, up to the next title.
+  const primary = script ? doc.blocks.findIndex((b, i) => inVersion(i) && /^\*\*primary text\*\*$/i.test(b.src.trim())) : -1;
+  const prose = [];
+  if (primary >= 0) for (const b of doc.blocks.slice(primary + 1)) { if (isTitle(b.src) || VERSION.test(b.src.trim())) break; if (blockKind(b.src) === 'text') prose.push(b); }
+  const proseLength = prose.length ? { ...measure(prose.map((b) => b.src.replace(/[*_`#>]/g, '').replace(/\s+/g, ' ').trim())), hooks: [] } : null;
+  const blocks = doc.blocks.filter((b, i) => inVersion(i) && (!shown || !b.src.trim() || (shown[i] && (pick ? picked(i) : blockKind(b.src) !== 'comment')))); // a new, empty block stays in view
   shownRef.current = blocks.map((b) => b.id);
   return (
     <div className="mde-doc">
       <div className="mde" ref={rootRef} onMouseDown={onMarginDown}>
         {error && <p className="mde__error">Not saved: {error}</p>}
+        {heads.length > 1 && (
+          <div className="chips mde__versions" role="tablist" aria-label="Versions">
+            {heads.map((h, k) => <button key={h} type="button" role="tab" className="chip" aria-selected={k === vAt} aria-pressed={k === vAt} onClick={() => setVersion(k)}>{doc.blocks[h].src.replace(/^#+\s*/, '').trim()}</button>)}
+          </div>
+        )}
         {!blocks.length && <p className="flow-note">Not in the brief yet.</p>}
         {blocks.map((b) => {
           const kind = blockKind(b.src);
@@ -953,7 +993,7 @@ export default function MdEditor({ ws, brand, ad, file, view, script, comments =
             <div key={b.id} data-id={b.id} className="mde__block" {...zone('block', b.id, 'y', moveBlock)} data-sel={isSel('block', b.id) || chosen.includes(b.id) || undefined}>
               {kind !== 'table' && grip({ kind: 'block', from: b.id })}
               {kind === 'media' ? <Media items={mediaItems(b.src)} url={url} />
-                : kind === 'table' ? <Table b={b} widthsKey={`${ws}/${brand}/${ad || folder}/${file.name}`} colRe={colRe} focus={focus} setFocus={setFocus} open={open} change={change} done={done} comment={(text, quote) => commentApi({ comment: { file: file.name, quote, text } })} removed={removed} voice={script ? (lines, hook, check) => postJson(`${apiBase(ws, brand)}/voice`, { ad, lines, hook, check }).then((r) => r.p && fileUrl(ws, brand, r.p, r.v)) : null} timeVoice={script ? (take, words) => postJson(`${apiBase(ws, brand)}/voice`, { ad, take, words }) : null} url={url} grip={grip} zone={zone} isSel={isSel} rowSel={rowSel} rowsAt={rowsAt} pickRows={pickRows} />
+                : kind === 'table' ? <Table b={b} widthsKey={`${ws}/${brand}/${ad || folder}/${file.name}`} colRe={colRe} focus={focus} setFocus={setFocus} open={open} change={change} done={done} comment={(text, quote) => commentApi({ comment: { file: file.name, quote, text } })} removed={removed} voice={voice} timeVoice={timeVoice} url={url} grip={grip} zone={zone} isSel={isSel} rowSel={rowSel} rowsAt={rowsAt} pickRows={pickRows} />
                 : focus?.id === b.id ? (
                   kind === 'comment' || kind === 'code' ? <Area value={b.src} same={(x, y) => x.trim() === y.trim()} onChange={(v) => change(b.id, () => v)} onDone={done} />
                     : pick && LABELED.test(b.src) ? <TitledEdit b={b} focus={focus} change={change} done={done} split={(before, after) => splitBlock(b.id, before, after)} join={(text) => joinTitled(b.id, text)} untitle={(text) => reTitle(b.id, text, { start: true })} />
@@ -964,6 +1004,7 @@ export default function MdEditor({ ws, brand, ad, file, view, script, comments =
                       : pick && LABELED.test(b.src) ? <Titled src={b.src} /> : <Markdown text={b.src} />}
                   </div>
                 )}
+              {proseLength && b.id === prose.at(-1).id && <Spoken key={vAt} length={proseLength} els={() => prose.map((x) => rootRef.current?.querySelector(`.mde__block[data-id="${x.id}"] .mde__view`))} voice={voice} timeVoice={timeVoice} />}
             </div>
           );
         })}

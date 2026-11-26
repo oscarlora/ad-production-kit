@@ -2,7 +2,7 @@
 # setup.sh — install and first-run setup on macOS and Linux: idempotent, no admin password, no keys.
 # Downloads ADPK when run outside it, installs Node, whisper.cpp and its model (and on macOS ffmpeg 8)
 # under ~/.local when missing, the npm deps, the shared library's catalog and the git hooks, then the next
-# step (the kie key: skills/set-up-adpk). Any failure stops it with a plain-language fix.
+# step (the sunra key: skills/set-up-adpk). Any failure stops it with a plain-language fix.
 # Updating an install: AGENTS.md.
 #
 # Usage: curl -fsSL https://raw.githubusercontent.com/oscarlora/ad-production-kit/main/tools/setup.sh | bash
@@ -239,11 +239,11 @@ main() {
   git config core.hooksPath .githooks 2>/dev/null
   echo
   printf "ADPK lives in %s for good: don't move or rename that folder.\n" "$(pretty "$PWD")"
-  if grep -qsE '^[A-Za-z0-9_]+_KIE_API_KEY=.+' .env; then
+  if grep -qsE '^[A-Za-z0-9_]+_SUNRA_API_KEY=.+' .env; then
     ok "ADPK is ready."
   else
     echo "One step left: open your AI agent in that folder and say \"Finish setting up ADPK\"."
-    echo "It helps you add your kie.ai key, the one key you need to start."
+    echo "It helps you add your sunra.ai key, the one key you need to start."
   fi
   return 0
 }

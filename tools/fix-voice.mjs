@@ -87,9 +87,11 @@ async function isolate() {
     for (let f; (f = queue.shift());) {
       const n = nameOf(f), raw = join(out, 'raw', `${n}.wav`), iso = join(out, 'isolated', `${n}.wav`);
       ff(['-i', f, '-vn', '-ac', '1', '-ar', String(SR), raw]);
-      const mp3 = join(out, 'isolated', `${n}.mp3`);
-      writeFileSync(mp3, await eleven(k, '/v1/audio-isolation', form({}, [['audio', raw]])));
-      ff(['-i', mp3, '-ac', '1', '-ar', String(SR), iso]); rmSync(mp3);
+      // ElevenLabs refuses audio under 4.6 s: send a silence-padded copy, then trim back to the clip's length.
+      const mp3 = join(out, 'isolated', `${n}.mp3`), sent = join(out, 'isolated', `${n}.pad.wav`);
+      ff(['-i', raw, '-af', 'apad=whole_dur=5', sent]);
+      writeFileSync(mp3, await eleven(k, '/v1/audio-isolation', form({}, [['audio', sent]])));
+      ff(['-i', mp3, '-ac', '1', '-ar', String(SR), '-t', String(readF32(raw).length / SR), iso]); rmSync(mp3); rmSync(sent);
       const wav = join(out, `${n}.wav`);
       finish(readF32(iso), readF32(raw), bed, wav);
       if (args.remux && hasVideo(f)) {

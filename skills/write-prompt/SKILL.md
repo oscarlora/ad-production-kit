@@ -21,7 +21,8 @@ Decide everything; never leave a choice to the model (no "water or can").
   video workflows crop the real product from a store photo into the ad's `sheets/product.png`.
 - **A product held in a hand needs an in-hand reference.** Add a photo of it held in a hand (**search-media**), cropped to the hand and product (a face in it takes over the character), and tell the model to match that product-to-hand size; the packshot alone gets the scale wrong. What comes out of it (capsules, gummies, powder) gets its own real close-up too, or the model invents it.
 - **Each generation is stateless.** Describe the final image, never an edit of a previous attempt (no "don't do X" caveats about a prior output). Hard requirements (element counts, "natural undistorted proportions", single image) go in the prompt's constraints. To fix an ad, rebuild the whole prompt fresh; never add product-appearance or dimension language to force a fix.
-- **Revisions regenerate — never edit a previous render.** For any revision (ad, frame, clip), fold the change into the prompt that made it (an ad's is in its record) and generate fresh with the original refs. No image-to-image edit pass on a prior render, and don't ask edit-vs-regenerate (image edits stay fine for preparing base photos, or when the user asks). When recasting real footage, the base is always **the original source frame**, with a short prompt naming only the change. To keep a person across shots, add a **face-only crop** (head and hair) from their approved frame and say "use image 2 only for the face and hair, nothing else". Never feed a whole generated frame back as a reference: each pass gets crisper until it reads fake.
+- **Revisions regenerate — never edit a previous render.** For any revision (ad, frame, clip), fold the change into the prompt that made it (an ad's is in its record) and generate fresh with the original refs. No image-to-image edit pass on a prior render, and don't ask edit-vs-regenerate (image edits stay fine for preparing base photos, or when the user asks). When recasting real footage, the base is always **the original source frame**, with a short prompt naming only the change. To keep a person across shots, add a **face-only crop** (head and hair) from their approved frame and say "use image 2 only for the face and hair, nothing else". Never feed a whole generated frame back as a reference: each pass gets crisper until it reads fake (except an approved
+still a video edit takes as its look: **write-video-prompt**).
 - **References:** the tool hosts local files itself (on the provider's file hosting, or signed R2 URLs for the AI Gateway); there is nothing to upload or delete. Pass an existing HTTPS URL directly when the reference isn't a cataloged brand asset.
 
 ## How a model reads a prompt (every generator: image, video, voice)
@@ -35,14 +36,16 @@ Decide everything; never leave a choice to the model (no "water or can").
   such as a name nobody says in the shot.
 - **The reference image is an instruction too.** Its pose, expression and composition decide what
   happens first: the person who looks mid-speech gets the first line. Make the starting image set
-  up the action you want.
+  up the action you want. Everything in it can land in the output, so crop it to what the shot needs:
+  a jar left in a frame used for a "before" shot (a frozen face) comes back in her hand, tying the product to the problem.
 - **Name each subject one way, everywhere.** With several people or objects in a shot, identify each
   by position and look, in the same words every time. A label must fit only its subject: calling an
   off-screen speaker "GREEN" while a dancer in green is in frame points at the dancer.
-- **Name each reference by number, in the order attached, and say who is in frame.** The prompt
-  introduces image 1 first, then 2, and so on ("Linda from reference image 1, the reception from
-  reference image 2"); the product goes first in both. List exactly who is in the shot; otherwise the model fills it
-  with people from the sheets.
+- **Tag each reference by kind and number, in the order attached, and say who is in frame.** `@image1`, `@image2`, …
+  and `@video1`, … ("Linda from @image1, the reception from @image2"); the product goes first in both. One image, one
+  job: crop a grid sheet into its panels and pass only those the shot uses, each named for what it shows ("the living
+  room facing the sofa"); a grid passed whole gets its panels mixed (an invented door, a table that moves). List exactly
+  who is in the shot; otherwise the model fills it with people from the sheets.
 - **No mirrors.** The model duplicates people and the reflection doesn't match.
 - **Keep bodies neutral for content filters.** Anatomy and pose words ("from the chest up", "leaning
   far forward") get frames blocked. Frame by waist, shoulders or collarbones, and use neutral poses

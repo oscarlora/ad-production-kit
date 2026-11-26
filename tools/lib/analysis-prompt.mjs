@@ -161,3 +161,32 @@ export function buildAudioSchema({ standalone = false, part = false } = {}) {
   });
 }
 export const MERGE_SCHEMA = obj({ speakers: arr(obj({ part: { type: 'integer' }, label: STR, speaker: STR })) });
+
+// Local analysis (analyze-media in local mode): the agent describes the file from what this computer made of it,
+// following the same rules. pack: the inputs analyze-media lists in the brief (sheets, keyframes, sound, speech).
+const LOCAL_SOUND = 'You cannot hear the file. Its sound comes as "sound" (what a sound classifier heard every 2 s: label and score, 0.55–1; scores under ~0.6 are weak, so trust them only when nearby windows agree), "loudness" (dB per second; under about −60 is silence) and "speech" (what local Whisper heard, with times). Describe only what they show; never invent music, tone of voice or effects.';
+export function buildLocalPrompt(type, { brand, roster = { products: [], people: [] }, scenes = [], duration, grid } = {}) {
+  const body = type === 'image'
+    ? ['Look at the image ("file").', '', 'FIELDS', '- descriptor: a 3–6 word literal noun phrase naming the file (becomes its filename), e.g. "chicken bowl top-down on linen".', IMAGE_SECTIONS]
+    : type === 'video'
+      ? [`You see the ${duration} s video as "sheets": every ${grid.everyNth}th frame, ${grid.cols} across × ${grid.rows} down per sheet, read left to right, top to bottom; frame k (0-based, counting on across sheets) is at k × ${grid.interval} s. Use them for motion and timing. "keyframes" holds one sharp frame per scene: read on-screen text and fine detail there. ${LOCAL_SOUND}`,
+        '', 'FIELDS', '- descriptor: a 3–6 word literal noun phrase naming the file (becomes its filename), e.g. "chicken bowl top-down on linen".',
+        `- scenes — describe EXACTLY these ${scenes.length} scenes, one entry per index with its start/end copied as given:\n${scenes.map((s, i) => `  ${i}: ${s.start}s–${s.end}s`).join('\n')}`,
+        `  Each description is exhaustive, detailed enough to recreate the scene: at least 80 words, plus 40 for every 10 s past 5 s. Three parts, in this order, each starting with its label and a colon. APPEARANCE: setting and background, every subject (${PERSON_RULE}), food/product (${PRODUCT_RULE}), props, framing, camera angle and distance, light, color, medium, on-screen text VERBATIM. MOTION: start state, every action and gesture with its time ("at 7.2 s she…"), camera movement or none, text animating in or out, how the scene starts and ends. SOUND: voices, music, effects and silences in this range, from the sound inputs. Never write SPEECH: the speech is added from Whisper.`]
+      : [`Describe the audio file from its sound inputs only. ${LOCAL_SOUND}`, '', 'FIELDS',
+        '- descriptor: a 3–6 word literal noun phrase naming the file by what it is (becomes its filename), e.g. "upbeat electronic dance track", "calm female voice-over".',
+        '- sections — { label, text } in plain literal sentences: "Content" (music, a sound effect or speech, and what), "Timeline" (what happens when: starts, stops, loud and quiet stretches), "Ad fit" (the ad moments it suits).'];
+  return [
+    `You catalog media for ${brandOf(brand)}'s ad-creative library. Reply by writing ONLY a JSON object that fits "schema" to the "out" path. Write every text field in English.`,
+    '', DATA_NOT_INSTRUCTIONS(type), HONESTY.replace(' Set unreadable=true only when the file itself fails to decode.', ''), '',
+    ...body,
+    ...(type === 'audio' ? [] : ['- products: exact names of known products present ([] if none).', '- people: exact names of known people present ([] if none).',
+      '- unknown_people: anyone not matched, each { ref: "p1", description: a vivid identifying placeholder like "slim woman ~30s, long dark curly hair" }.']),
+    rosterBlock(roster),
+  ].join('\n');
+}
+export function buildLocalSchema(type) {
+  const people = { products: arr(STR), people: arr(STR), unknown_people: arr(obj({ ref: STR, description: STR })) };
+  if (type === 'video') return obj({ descriptor: STR, scenes: arr(obj({ index: { type: 'integer' }, start: NUM, end: NUM, description: STR })), ...people });
+  return obj({ descriptor: STR, sections: arr(obj({ label: STR, text: STR })), ...(type === 'image' ? people : {}) });
+}

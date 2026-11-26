@@ -112,13 +112,14 @@ async function pullAir(source, out, { dryRun } = {}) {
     if (existsSync(join(out, name)) && statSync(join(out, name)).size === c.size) continue; // a re-run fetches only what's missing
     if (dryRun) { console.log(`  would download ${name} (${(c.size / 1e6).toFixed(1)} MB)`); continue; }
     const file = uniqueName(out, name);
-    let bytes;
-    try { ({ bytes } = await downloadFile(c.assets.original, join(out, file))); } catch (e) { console.error(`  ✗ ${name}: ${e.message}`); continue; }
-    // A failed upload leaves Air holding part of the original; its 1080p stream (HLS) is whole.
-    if (bytes < c.size && c.assets.video) {
+    let bytes = 0, err = '';
+    try { ({ bytes } = await downloadFile(c.assets.original, join(out, file))); } catch (e) { err = e.message; }
+    // A failed upload leaves Air holding part of the original, or none (HTTP 424); its 1080p stream (HLS) is whole.
+    if (bytes < c.size) {
+      if (!c.assets.video) { console.error(`  ✗ ${name}: ${err || 'original cut off'}`); continue; }
       const r = spawnSync(findBin('ffmpeg'), ['-v', 'error', '-y', '-i', c.assets.video, '-c', 'copy', '-f', 'mp4', join(out, file)], { encoding: 'utf8' });
-      if (r.status) { rmSync(join(out, file), { force: true }); console.error(`  ✗ ${name}: original cut off, stream failed: ${r.stderr.trim()}`); continue; }
-      console.error(`  ! ${name}: Air's original is cut off (upload failed); took its 1080p stream. Ask for a re-upload for 4K.`);
+      if (r.status) { rmSync(join(out, file), { force: true }); console.error(`  ✗ ${name}: original ${err || 'cut off'}, stream failed: ${r.stderr.trim()}`); continue; }
+      console.error(`  ! ${name}: Air's original ${err ? `won't download (${err})` : 'is cut off'}; took its 1080p stream. Ask for a re-upload for 4K.`);
     }
     console.log(`  ↓ ${file}`); n++;
   }

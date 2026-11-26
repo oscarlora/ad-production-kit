@@ -1,6 +1,8 @@
 // Sound: one mixing graph for preview (AudioContext) and export (OfflineAudioContext), so both hear the same mix.
-// Per clip: volume (dB, keyframable), fadeIn/fadeOut (s), loop · per track: volume (dB, keyframable), mute ·
-// master: loudness target (LUFS, default -14) and a limiter.
+// Per clip: volume (dB, keyframable), fadeIn/fadeOut (s), loop, and a voice's processing: eq [[Hz, dB, Q (1.4)], …]
+// (peaking bands), compress (true | { threshold, ratio, knee, attack, release }), room { decay (s, RT60), wet (dB) }
+// (an echo of a synthetic room, after the volume) · per track: volume (dB, keyframable), mute · master: loudness target
+// (LUFS, default -14) and a limiter.
 import { hasSound, keyed, val } from './doc.js';
 
 const db = (x) => 10 ** (x / 20);
@@ -13,6 +15,46 @@ function automate(param, fn, a, b, when, keyedValue) {
   const curve = new Float32Array(n);
   for (let i = 0; i < n; i++) curve[i] = fn(a + ((b - a) * i) / (n - 1));
   param.setValueCurveAtTime(curve, when, Math.max(STEP, b - a));
+}
+
+export const EQ_Q = 1.4;
+export const EQ_BANDS = Array.from({ length: 10 }, (_, i) => Math.round(100 * 80 ** (i / 9))); // 100 Hz – 8 kHz
+export const COMPRESS = { threshold: -24, ratio: 3, knee: 6, attack: 0.005, release: 0.15 };
+
+// A room's impulse response: noise falling 60 dB over `decay` s, the same every time (seeded), energy 1.
+const rooms = new Map();
+function roomIR(rate, decay) {
+  const key = `${rate}:${decay}`;
+  if (!rooms.has(key)) {
+    const n = Math.max(1, Math.round(decay * 1.2 * rate)), ir = new AudioBuffer({ numberOfChannels: 2, length: n, sampleRate: rate });
+    let seed = 7, sum = 0;
+    const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647) * 2 - 1;
+    for (let ch = 0; ch < 2; ch++) {
+      const x = ir.getChannelData(ch);
+      for (let i = 0; i < n; i++) { x[i] = rnd() * 10 ** ((-3 * i) / (rate * decay)); sum += x[i] * x[i]; }
+    }
+    const k = 1 / Math.sqrt(sum / 2);
+    for (let ch = 0; ch < 2; ch++) { const x = ir.getChannelData(ch); for (let i = 0; i < n; i++) x[i] *= k; }
+    rooms.set(key, ir);
+  }
+  return rooms.get(key);
+}
+
+// A clip's eq and compression, from src; returns the last node.
+function voice(ctx, c, src) {
+  let head = src;
+  for (const [f, gain, q = EQ_Q] of c.eq || []) {
+    const b = ctx.createBiquadFilter();
+    b.type = 'peaking';
+    b.frequency.value = f; b.gain.value = gain; b.Q.value = q;
+    head = head.connect(b);
+  }
+  if (c.compress) {
+    const k = ctx.createDynamicsCompressor(), o = { ...COMPRESS, ...(c.compress === true ? {} : c.compress) };
+    for (const x of Object.keys(COMPRESS)) k[x].value = o[x];
+    head = head.connect(k);
+  }
+  return head;
 }
 
 // A clip's beats, { name: [t (s into the clip), sound, dB?] }, play doc.sounds[sound] (a path, or { src, volume, dur })
@@ -81,7 +123,14 @@ export function schedule(ctx, doc, sounds, { from = 0, to = doc.duration, when =
     const fi = c.fadeIn || 0, fo = c.fadeOut || 0;
     const env = (t) => db(val(c.volume, t, 0)) * (fi ? Math.min(1, (t - c.at) / fi) : 1) * (fo ? Math.min(1, (c.end - t) / fo) : 1);
     automate(g.gain, env, a, b, when + (a - from), keyed(c.volume) || fi > 0 || fo > 0);
-    src.connect(g).connect(bus(c.track));
+    voice(ctx, c, src).connect(g).connect(bus(c.track));
+    if (c.room?.decay > 0 && c.room.wet != null) {
+      const cv = ctx.createConvolver(), w = ctx.createGain();
+      cv.normalize = false;
+      cv.buffer = roomIR(ctx.sampleRate, c.room.decay);
+      w.gain.value = db(c.room.wet);
+      g.connect(cv).connect(w).connect(bus(c.track));
+    }
     src.start(when + (a - from), offset, b - a);
     nodes.push(src);
   }

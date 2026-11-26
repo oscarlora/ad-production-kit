@@ -1,6 +1,6 @@
 ---
 name: set-up-adpk
-description: Install ADPK and get it ready — the setup script, the user's workspace and kie.ai key (checked before anything else), cloud storage, then the welcome. Use when the user asks to install or set up ADPK (e.g. "Install <its GitHub link>"), to finish setting it up, or when a workspace has no kie key yet.
+description: Install ADPK and get it ready — the setup script, the user's workspace and sunra.ai key (checked before anything else), cloud storage, then the welcome. Use when the user asks to install or set up ADPK (e.g. "Install <its GitHub link>"), to finish setting it up, or when a workspace has no kie key yet.
 ---
 
 # Set up ADPK
@@ -17,10 +17,10 @@ or any folder that isn't ADPK's), create nothing there.
    (for another folder, set `ADPK_DIR=<folder>` in its environment first). If it stops, it says why
    and how to fix it: apply the fix (the user does what only they can, such as clicking Install) and
    run it again.
-2. **The kie key, before anything else:** ask what to call their workspace (their company, or their
-   own name when solo) and create `workspaces/<WS>/`. Ask for their kie key, walking them through the
-   README's kie.ai steps (How to set it up), and write it to `.env` (from `.env.example`) as
-   `<WS>_KIE_API_KEY=`; they may paste it in chat, or into the file if they prefer. Go on once
+2. **The sunra key, before anything else:** ask what to call their workspace (their company, or their
+   own name when solo) and create `workspaces/<WS>/`. Ask for their sunra key, walking them through the
+   README's sunra.ai steps (How to set it up), and write it to `.env` (from `.env.example`) as
+   `<WS>_SUNRA_API_KEY=`; they may paste it in chat, or into the file if they prefer. Go on once
    `node tools/check-keys.mjs <WS>` says it works.
 3. **Cloud storage (recommended):** a Cloudflare R2 bucket for the workspace keeps its media in the
    cloud: Studio streams it, and each computer keeps only light previews. Walk them through it:

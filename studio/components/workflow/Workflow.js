@@ -4,17 +4,18 @@ import Link from 'next/link';
 import { useCallback, useMemo, useState } from 'react';
 import { brandUrl, editApi, fileUrl, workflowUrl } from '../../lib/client/api.js';
 import { renderName, words } from '../../lib/client/format.js';
-import { useBrandData, useCopied } from '../../lib/client/hooks.js';
+import { useBrandData, useColumns, useCopied } from '../../lib/client/hooks.js';
+import { masonry } from '../../lib/client/masonry.js';
 import { BarSelect, Bars, byId, formatOptions, LoadError, Param, SORTS, statusOf, statusOptions } from '../BrandPage.js';
 import Editor from '../edit/Editor.js';
-import { IcCheck, IcCopy, IcFilm, IcLeft, IcStatus } from '../icons.js';
+import { IcCheck, IcCopy, IcFilm, IcLeft, IcQuote, IcSound, IcSpark, IcStatus, IcTrash } from '../icons.js';
 import Player from '../Player.js';
 import ViewerShell from '../ViewerShell.js';
 import Footage from './Footage.js';
 import { chat, Dot, Messages, TextDisclosure } from './parts.js';
 import Markdown from './Markdown.js';
 import MdEditor from './MdEditor.js';
-import Storyboard, { ImageCard, Sheets } from './Storyboard.js';
+import Storyboard, { GenInfo, ImageCard, PlanCard, Sheets } from './Storyboard.js';
 
 const baseName = (n) => n.split('/').pop();
 const STATE = { done: 'Done', current: 'Current', todo: 'Not started' };
@@ -44,6 +45,21 @@ function RenderButton({ ws, brand, ad, file }) {
   );
 }
 
+// Deletes a draft, a generation in clips/ or a generation plan for good (discardRender): for takes the user rejects on sight.
+const DISCARDABLE = /^(drafts|clips)\/([^/]+|plans\/[^/]+\.json)$/;
+function DiscardButton({ ws, brand, ad, file }) {
+  const [busy, setBusy] = useState(false);
+  const discard = () => { setBusy(true); editApi(ws, brand, ad)({ discard: file }).catch(() => setBusy(false)); };
+  return <button type="button" className="btn btn--mini" disabled={busy} onClick={discard} title="Delete for good"><IcTrash />Delete</button>;
+}
+
+// A generation plan (clips/plans/): Generate leaves the agent a comment to run it, which its review loop picks up.
+function GenerateButton({ ws, brand, ad, file, asked }) {
+  const [busy, setBusy] = useState(false);
+  const go = () => { setBusy(true); editApi(ws, brand, ad)({ comment: { file, text: 'Generate this.' } }).catch(() => setBusy(false)); };
+  return <button type="button" className="btn btn--mini" aria-pressed={asked} disabled={busy || asked} onClick={go} title="Ask the agent to generate it"><IcSpark />{asked ? 'Asked' : 'Generate'}</button>;
+}
+
 // "5_V8_Piel-De-Bebe_Static_…" → "V8 · Piel de bebe" (sentence case; "… · Story" for its 9:16); other names as they are.
 const renderLabel = (rel) => { const r = renderName(rel); return r ? `${r.v} · ${r.name}${r.story ? ' · Story' : ''}` : baseName(rel); };
 
@@ -52,13 +68,44 @@ const ImageThread = ({ comments }) => comments.length > 0 && (
   <div className="ft-thread ft-thread--scene"><Messages msgs={chat(comments.map((n) => ({ ...n, text: n.by ? `${n.by}: ${n.text}` : n.text })))} /></div>
 );
 
+// Newest first: by the minute made, then by name (V13 before V2), so a batch made together keeps its order.
+const newest = (a, b) => Math.floor(b.v / 6e4) - Math.floor(a.v / 6e4) || b.name.localeCompare(a.name, undefined, { numeric: true });
+// A generation's width / height from its sidecar's aspect ("9:16"), else 4:5; masonry only balances columns with it.
+const aspectOf = (f) => { const [w, h] = String(f.gen?.params?.aspect || '4:5').split(':').map(Number); return w / h || 0.8; };
+
 // A step's files, rendered by kind; .md files edit in place (view and script: see MdEditor).
 function Files({ ws, brand, ad, files, view, script, comments }) {
   const [zoom, setZoom] = useState(-1);
-  const images = files.filter((f) => f.type === 'image')
-    // Newest first: by the minute made, then by name (V13 before V2), so a batch made together keeps its order.
-    .sort((a, b) => Math.floor(b.v / 6e4) - Math.floor(a.v / 6e4) || b.name.localeCompare(a.name, undefined, { numeric: true }));
+  // Each 4:5 beside its Story (<name>_Story), feed first, newest first by the feed.
+  const pairs = useMemo(() => {
+    const byStem = new Map();
+    files.filter((f) => f.type === 'image').sort(newest)
+      .forEach((f) => { const k = f.name.replace(/_Story(?=\.\w+$)/, ''); byStem.set(k, [...(byStem.get(k) || []), f]); });
+    const groups = [...byStem.values()].map((g) => g.sort((a, b) => /_Story\.\w+$/.test(a.name) - /_Story\.\w+$/.test(b.name)));
+    return groups.sort((a, b) => newest(a[0], b[0]));
+  }, [files]);
+  const images = pairs.flat();
   const videos = files.filter((f) => f.type === 'video');
+  const plans = files.filter((f) => f.type === 'plan');
+  // Without feed/Story pairs (generations, looks), plans then images and videos share one masonry, as on Media.
+  const n = useColumns();
+  const columns = useMemo(() => (pairs.some((g) => g.length > 1) ? null : masonry([...plans, ...[...images, ...videos].sort(newest)], n, (f) => 1 / aspectOf(f))), [pairs, plans, images, videos, n]);
+  const card = (f) => f.type === 'plan' ? (
+    <PlanCard key={f.p} ws={ws} brand={brand} name={baseName(f.name).replace(/\.json$/, '')} gen={f.gen}>
+      <GenerateButton ws={ws} brand={brand} ad={ad} file={f.name} asked={comments.some((c) => c.file === f.name && c.status === 'open')} />
+      <DiscardButton ws={ws} brand={brand} ad={ad} file={f.name} />
+    </PlanCard>
+  ) : (
+    <ImageCard
+      key={f.p} ws={ws} brand={brand} name={f.type === 'image' ? renderLabel(f.name) : baseName(f.name)} title={baseName(f.name)} file={f} gen={f.gen}
+      onOpen={() => setZoom(images.indexOf(f))}
+      promptText={f.prompt && <TextDisclosure ws={ws} brand={brand} label="Prompt" file={f.prompt} />}
+      thread={<ImageThread comments={comments.filter((n) => n.file === f.name)} />}
+    >
+      {DISCARDABLE.test(f.name) && <DiscardButton ws={ws} brand={brand} ad={ad} file={f.name} />}
+      {f.type === 'image' && /^(drafts|final)\//.test(f.name) && <RenderButton ws={ws} brand={brand} ad={ad} file={f.name} />}
+    </ImageCard>
+  );
   const step = useCallback((d) => setZoom((i) => (i + d + images.length) % images.length), [images.length]);
   const close = useCallback(() => setZoom(-1), []);
   const name = (f) => <figcaption>{baseName(f.name)}</figcaption>;
@@ -74,28 +121,17 @@ function Files({ ws, brand, ad, files, view, script, comments }) {
       {(images.length > 0 || videos.length > 0) && (
         // Beside a brief, media lines up with its blocks.
         <div className={mds.length ? 'flow-media' : 'flow-files'}>
-          {images.length > 0 && (
-            <div className="flow-grid flow-grid--cards">
-              {images.map((f, i) => (
-                <ImageCard
-                  key={f.p} ws={ws} brand={brand} name={renderLabel(f.name)} title={baseName(f.name)} file={f} gen={f.gen} onOpen={() => setZoom(i)}
-                  promptText={f.prompt && <TextDisclosure ws={ws} brand={brand} label="Prompt" file={f.prompt} />}
-                  thread={<ImageThread comments={comments.filter((n) => n.file === f.name)} />}
-                >
-                  {/^(drafts|final)\//.test(f.name) && <RenderButton ws={ws} brand={brand} ad={ad} file={f.name} />}
-                </ImageCard>
-              ))}
+          {columns ? (
+            <div className="masonry">
+              {columns.map((col, ci) => <div className="masonry__col" key={ci}>{col.map(card)}</div>)}
             </div>
-          )}
-          {videos.length > 0 && (
-            <div className="flow-grid flow-grid--video">
-              {videos.map((f) => (
-                <figure key={f.p} className="flow-tile">
-                  <Player src={fileUrl(ws, brand, f.p, f.v)} preload={videos.length > 4 ? 'none' : 'metadata'} label={baseName(f.name)} />
-                  {name(f)}
-                </figure>
-              ))}
-            </div>
+          ) : (
+            <>
+              <div className="flow-grid flow-grid--pairs">
+                {pairs.map((g) => <div key={g[0].p} className="flow-pair">{g.map(card)}</div>)}
+              </div>
+              {videos.length > 0 && <div className="flow-grid flow-grid--cards">{videos.map(card)}</div>}
+            </>
           )}
         </div>
       )}
@@ -132,6 +168,51 @@ function Voices({ ws, brand, ad, takes }) {
   ));
 }
 
+// A voiceover's Voice step as cards like a storyboard's frames: per script, who speaks (voice and description), the lines,
+// then each take with how it was made; a choice of takes gets a pick.
+function VoiceCards({ ws, brand, ad, cards }) {
+  const [picked, setPicked] = useState(null);
+  const pick = (name) => { setPicked(name); editApi(ws, brand, ad)({ voice: name }).catch(() => setPicked(null)); };
+  return (
+    <div className="flow-grid flow-grid--rows">
+      {cards.map((c) => {
+        const current = c.takes.some((t) => t.name === picked) ? picked : c.takes.find((t) => t.picked)?.name;
+        return (
+          <article key={c.name} className="sb-card sb-card--file" aria-label={c.name}>
+            <div className="sb-card__head"><span className="sb-card__name">{c.name}</span></div>
+            <div className="sb-card__body">
+              {c.speakers.map((s) => (
+                <div key={s.name} className="sb-line" title="Voice">
+                  <IcSound /><span><span className="sb-line__who">{s.name}{s.voice && ` (${s.voice})`}</span> {s.description}</span>
+                </div>
+              ))}
+              {c.lines.map((l, i) => (
+                <div key={i} className="sb-line" title={l.who || 'Line'}>
+                  <IcQuote /><span>{l.who && <span className="sb-line__who">{l.who} </span>}<strong>“{l.text}”</strong></span>
+                </div>
+              ))}
+              {c.takes.length ? c.takes.map((t) => (
+                <figure key={t.p} className="flow-audio">
+                  <figcaption>{baseName(t.name)}</figcaption>
+                  <div className="flow-audio__row">
+                    <Player kind="audio" src={fileUrl(ws, brand, t.p, t.v)} preload="none" label={baseName(t.name)} />
+                    {c.takes.length > 1 && (
+                      <button type="button" className="chip" aria-pressed={t.name === current} onClick={() => pick(t.name)}>
+                        {t.name === current ? <><IcCheck />Picked</> : 'Pick'}
+                      </button>
+                    )}
+                  </div>
+                  <GenInfo ws={ws} brand={brand} label="Details" gen={t.gen} fold />
+                </figure>
+              )) : <div className="sb-line"><span>No take yet</span></div>}
+            </div>
+          </article>
+        );
+      })}
+    </div>
+  );
+}
+
 // A prompt's words, with the ad's own copy (anything in quotes) set in the text color and each hex color led by its swatch.
 const QUOTE_HEX = /([“"][^”"]+[”"]|#[0-9a-f]{6}\b)/gi;
 function PromptText({ text }) {
@@ -142,63 +223,70 @@ function PromptText({ text }) {
   ));
 }
 
-// The prompt as its sections ("Composition: …" opens one; "- " lines list), beside the current render, the settings and
-// the references. File name goes to the side.
+// The prompt as its sections ("Composition: …" opens one; "- " lines list), beside the settings and the references
+// (renders show on Drafts and Final). Versions (V1, V2…) switch on tabs above; the Task section shows as Prompt,
+// with its copy button.
 function PromptPanel({ ws, brand, prompt }) {
   const [copied, copy] = useCopied();
-  const secs = prompt.text.split(/\n\s*\n/).map((para) => {
+  const [vi, setVi] = useState(0);
+  const ver = prompt.versions?.[Math.min(vi, prompt.versions.length - 1)];
+  const text = ver ? ver.text : prompt.text;
+  const secs = text.split(/\n\s*\n/).map((para) => {
     const lines = para.trim().split('\n');
     const m = /^([A-Z][^:\n]{0,40}):\s*(.*)$/.exec(lines[0]);
     const body = [m ? m[2] : lines[0], ...lines.slice(1)].filter((l) => l.trim());
     return { label: m?.[1] || '', body };
   });
-  const fileName = secs.find((x) => /^file name$/i.test(x.label))?.body.join(' ');
+  const copyBtn = <button type="button" className="btn" onClick={() => copy(text)}><IcCopy />{copied ? 'Copied' : 'Copy prompt'}</button>;
   return (
-    <div className="prompt">
-      <div className="prompt__main">
-        {secs.filter((x) => !/^file name$/i.test(x.label)).map((x, i) => {
-          // Lines in order; a run of "- " or "1. " lines is one list.
-          const runs = [];
-          for (const l of x.body) {
-            const item = /^\s*(?:-|\d+\.)\s+(.*)$/.exec(l)?.[1];
-            if (item == null) runs.push(l);
-            else if (Array.isArray(runs.at(-1))) runs.at(-1).push(item);
-            else runs.push([item]);
-          }
-          return (
-            <section key={i} className="prompt__sec">
-              {x.label && <h3 className="eyebrow">{x.label}</h3>}
-              {runs.map((r, k) => (Array.isArray(r)
-                ? <ul key={k}>{r.map((l, j) => <li key={j}><PromptText text={l} /></li>)}</ul>
-                : <p key={k}><PromptText text={r} /></p>))}
-            </section>
-          );
-        })}
-      </div>
-      <aside className="prompt__side">
-        {prompt.output && (
-          <a className="media-frame prompt__render" href={fileUrl(ws, brand, prompt.output.p, prompt.output.v)} target="_blank" rel="noreferrer" title={prompt.output.name}>
-            <img src={fileUrl(ws, brand, prompt.output.p, prompt.output.v, 480)} alt="Current render" />
-          </a>
-        )}
-        <button type="button" className="btn" onClick={() => copy(prompt.text)}><IcCopy />{copied ? 'Copied' : 'Copy prompt'}</button>
-        <div className="params">
-          {prompt.settings.map(([k, v]) => <Param key={k} label={k}>{v}</Param>)}
-          {prompt.refs.length > 0 && (
-            <Param label="References">
-              <div className="refstrip">
-                {prompt.refs.map((r, k) => (
-                  <a key={r.p} href={fileUrl(ws, brand, r.p, r.v)} target="_blank" rel="noreferrer" title={`Image ${k + 1} · ${r.name}`}>
-                    <span className="media-frame"><img loading="lazy" src={fileUrl(ws, brand, r.p, r.v, 160)} alt={`Reference image ${k + 1}`} /></span>
-                  </a>
-                ))}
-              </div>
-            </Param>
-          )}
-          {fileName && <Param label="File name" className="param--long">{fileName}</Param>}
+    <>
+      {prompt.versions && (
+        <div className="chips prompt__versions" role="group" aria-label="Versions">
+          {prompt.versions.map((v, i) => <button key={v.name} type="button" className="chip" aria-pressed={v === ver} onClick={() => setVi(i)}>{v.name}</button>)}
         </div>
-      </aside>
-    </div>
+      )}
+      <div className="prompt">
+        <div className="prompt__main">
+          {secs.map((x, i) => {
+            // Lines in order; a run of "- " or "1. " lines is one list.
+            const runs = [];
+            for (const l of x.body) {
+              const item = /^\s*(?:-|\d+\.)\s+(.*)$/.exec(l)?.[1];
+              if (item == null) runs.push(l);
+              else if (Array.isArray(runs.at(-1))) runs.at(-1).push(item);
+              else runs.push([item]);
+            }
+            const task = i === 0 && /^task$/i.test(x.label);
+            return (
+              <section key={i} className="prompt__sec">
+                {task ? <div className="prompt__head"><h3 className="eyebrow">Prompt</h3>{copyBtn}</div>
+                  : x.label && <h3 className="eyebrow">{x.label}</h3>}
+                {runs.map((r, k) => (Array.isArray(r)
+                  ? <ul key={k}>{r.map((l, j) => <li key={j}><PromptText text={l} /></li>)}</ul>
+                  : <p key={k}><PromptText text={r} /></p>))}
+              </section>
+            );
+          })}
+        </div>
+        <aside className="prompt__side">
+          {!/^task$/i.test(secs[0]?.label) && copyBtn}
+          <div className="params">
+            {prompt.settings.map(([k, v]) => <Param key={k} label={k}>{v}</Param>)}
+            {prompt.refs.length > 0 && (
+              <Param label="References">
+                <div className="refstrip">
+                  {prompt.refs.map((r, k) => (
+                    <a key={r.p} href={fileUrl(ws, brand, r.p, r.v)} target="_blank" rel="noreferrer" title={`Image ${k + 1} · ${r.name}`}>
+                      <span className="media-frame"><img loading="lazy" src={fileUrl(ws, brand, r.p, r.v, 160)} alt={`Reference image ${k + 1}`} /></span>
+                    </a>
+                  ))}
+                </div>
+              </Param>
+            )}
+          </div>
+        </aside>
+      </div>
+    </>
   );
 }
 
@@ -206,7 +294,7 @@ function Panel({ ws, brand, step, data }) {
   const pn = step.panel || {};
   const { storyboard, footage } = data;
   if (pn.editor) return <section className="flow-panel"><Editor ws={ws} brand={brand} ad={data.folder} edit={data.edit} /></section>;
-  const has = pn.prompt || pn.note || pn.md || pn.fields || pn.files || pn.voices || pn.sheets || (pn.storyboard && storyboard) || (pn.footage && footage);
+  const has = pn.prompt || pn.note || pn.md || pn.fields || pn.files || pn.voices || pn.voiceCards || pn.sheets || (pn.storyboard && storyboard) || (pn.footage && footage);
   return (
     <section className="flow-panel">
       {!has && (
@@ -226,6 +314,7 @@ function Panel({ ws, brand, step, data }) {
       {pn.storyboard && storyboard && <Storyboard ws={ws} brand={brand} sb={storyboard} />}
       {pn.sheets && <Sheets ws={ws} brand={brand} sheets={pn.sheets} />}
       {pn.voices && <Voices ws={ws} brand={brand} ad={data.folder} takes={pn.voices} />}
+      {pn.voiceCards && <VoiceCards ws={ws} brand={brand} ad={data.folder} cards={pn.voiceCards} />}
       {pn.files && <Files ws={ws} brand={brand} ad={data.folder} files={pn.files} view={pn.view} script={step.key === 'script' || step.script} comments={data.comments || []} />}
       {pn.footage && footage && <Footage ws={ws} brand={brand} ad={data.folder} footage={footage} comments={data.comments || []} />}
     </section>

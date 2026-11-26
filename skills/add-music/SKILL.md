@@ -19,8 +19,8 @@ loudness. This skill owns the track and the taste.
 
 ## Generating
 
-`tools/generate-music.mjs` (flags: `--help`) renders an instrumental bed at the length you set. A
-sung song ad: **make-ai-song**.
+`tools/generate-music.mjs` (flags: `--help`) renders an instrumental bed; Suno sets its length, so
+trim it in the edit. A sung song ad: **make-ai-song**.
 
 - **Trend research first.** Browse TikTok Creative Center's trending sounds or a licensed library's
   viral charts, then translate the sound's anatomy (tempo, drum palette, bounce, vocal treatment)

@@ -29,7 +29,9 @@ the person with the problem, then show it on them. Get the user's yes on the wor
 
 - `fx.js` exports one layer, `shot`, that draws shot `c.n`; each shot is a function of its own time.
   Draw with the kit, `env.mg` (`studio/engine/mg.js`): timing (`seg`, `move`, `pop`, `beat`), motion
-  presets (`bob`, `blink`, `squash`, `shake`, `swing`), outlined shapes, faces, sparkles and speed lines.
+  presets (`bob`, `blink`, `squash`, `shake`, `swing`), outlined shapes, faces, sparkles and speed lines, and
+  hand-drawn line art: `sketch` (smooth outlined shapes whose line boils with `boil`), `hatch` (knit, grain, strands),
+  `reach` (an elbow or knee for a two-part limb) and `grain`.
   Recurring characters are functions with pose options (`kid(ctx, x, y, s, t, { arms: 'up' })`). Only
   what is unique to the ad lives here; what a second ad needs moves into the kit.
 - `build.mjs` writes `edit.json` from one list of shots (seconds, line, beats, transition):

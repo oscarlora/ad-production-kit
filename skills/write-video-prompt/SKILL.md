@@ -1,6 +1,6 @@
 ---
 name: write-video-prompt
-description: Write a video clip prompt in its model's own syntax (Seedance 2.5, Gemini Omni 1.2 Flash) and run tools/generate-video.mjs. Owns the video models, their sound and each model's prompt layout. Use for every clip, on write-prompt's rules.
+description: Write a video clip prompt in its model's own syntax (Seedance 2.5, Gemini Omni 1.2 Flash, MiniMax H3 Max) and run tools/generate-video.mjs. Owns the video models, their sound and each model's prompt layout. Use for every clip, on write-prompt's rules.
 ---
 
 # Write video prompt
@@ -12,8 +12,9 @@ Lay out each clip prompt for its model, on **write-prompt**'s rules, then genera
 `tools/generate-video.mjs`; each model's clip lengths and reference limits are in its `--help`.
 **Seedance 2.5** is the default: it speaks the dialogue it is given and takes the longest clips.
 **Gemini Omni 1.2 Flash** (`--model gemini-omni-1.2-flash`) reworks one video it is given (restyle,
-relight, change the time of day). Both add their own sound; only Seedance takes `--no-audio`. Mute
-what's left in the edit.
+relight, change the time of day). **MiniMax H3 Max** (`--model minimax-h3-max`, sunra only) keeps a
+flat 2D drawing and its room steadier than Seedance: try it first for drawn dialogue scenes. All add
+their own sound; only Seedance takes `--no-audio`. Mute what's left in the edit.
 
 ## Writing for each model
 
@@ -24,7 +25,7 @@ least 2 seconds or it is dropped.
 **Seedance 2.5** (BytePlus guide: `docs.byteplus.com/en/docs/modelark/seedance-2-5-prompt-guide`),
 under 1,000 words:
 
-- **Order:** what each file is (`Image 1 is the first frame.`, or `Image 1 is the host, Image 2 the
+- **Order:** what each file is (`@image1 is the first frame.`, or `@image1 is the host, @image2 the
   guest.`, uploaded in order of first appearance); the audio policy; one sentence of who, where,
   style and camera; the timeline; what holds throughout (camera, place, sound).
 - **Timeline** in whole seconds, no gaps: `0-2s: … 2-5s: …`; `Hard cut.` between shots.
@@ -43,7 +44,11 @@ under 1,000 words:
 
 - **Editing a video** (`--video`, at most 15 s: cut the stretch first; the clip keeps its length): say
   only what changes (the light, the time of day, the style) and that everything else stays the same;
-  what the prompt doesn't mention is kept. It can't change or add speech in the video.
+  what the prompt doesn't mention is kept. What a reference image shows (the person, her skin, clothes, the room) is
+  named, not described or cropped ("the woman and the room in @image1"); a skin condition asked for in
+  words barely shows, so make it a still first (**write-image-prompt**) and pass it whole. It can't change or add speech in the video, and it refuses a real person's video that has speech in it (even a TV in the background): mute it first (`ffmpeg -i in.mp4 -an -c:v copy out.mp4`). Its edit fades
+  after hard cuts (text it removed comes back in later shots), so send one shot per request, and check
+  frames across the whole result (`ffmpeg … fps=4,tile=…`) before showing it.
 - It cuts between shots by default; for one, open with "In a single continuous shot, no scene cuts."
 - References in plain words, in upload order ("the woman from the first image"), never tags like
   `<IMAGE_REF_0>`. A frame: end with "Use this image as the starting frame." Timeline `[0-2s] … [2-5s] …`.
@@ -52,7 +57,12 @@ under 1,000 words:
 - Sound in one closing `Sound design:` sentence, then exclusions said plainly ("Do not add other
   dialogue. No subtitles."). "No music" doesn't hold; take music out in the edit.
 
-Either model:
+**MiniMax H3 Max**, under 2,000 characters: what each reference is (`Image 1 is the opening shot.
+Image 2 is the mother.`, in upload order), the style in one line, then the Seedance timeline with each
+line in quotes after its speaker (`The mother smiles: "Exact words."`), then the voices and "No
+subtitles, no music."
+
+Any model:
 
 - An error naming `PrivacyInformation` means it read a reference as a real person's face (it can
   misread a realistic AI-made one). Only then tell the user and offer the same clip on the other model

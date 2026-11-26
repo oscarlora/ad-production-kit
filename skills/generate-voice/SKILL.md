@@ -6,11 +6,11 @@ description: Design and generate natural voiceovers with Gemini 3.8 Flash TTS th
 # Generate voice
 
 `tools/generate-voice.mjs` sends a `--script-file` with one or two speakers to **Gemini 3.8 Flash
-TTS** on kie. Three or more speakers: generate each pair or voice separately and join them in the edit.
+TTS** on sunra. Three or more speakers: generate each pair or voice separately and join them in the edit.
 
 ## Design the voice
 
-Pick a prebuilt voice per speaker (`--help`), then describe it:
+Pick one of the 30 prebuilt voices per speaker (`--help`), then describe it:
 
 - where the speaker grew up and their accent, first and outright, with two or three concrete
   features of that accent (otherwise the model guesses from the name, face or setting);

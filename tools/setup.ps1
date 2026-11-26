@@ -1,6 +1,6 @@
 ﻿# setup.ps1 — Windows twin of setup.sh, idempotent, no keys: downloads ADPK when run outside it, installs
 # git, Node LTS and ffmpeg via winget when missing, the npm deps, whisper.cpp and its model, the shared
-# library's catalog and the git hooks, then the next step (the kie key). Works in Windows PowerShell 5.1 and PowerShell 7.
+# library's catalog and the git hooks, then the next step (the sunra key). Works in Windows PowerShell 5.1 and PowerShell 7.
 #
 # Usage: powershell -ExecutionPolicy Bypass -c "irm https://raw.githubusercontent.com/oscarlora/ad-production-kit/main/tools/setup.ps1 | iex"
 #        $env:ADPK_DIR = '<folder>'   first, to install somewhere other than ~\ad-production-kit
@@ -120,9 +120,9 @@ if (& $hasWhisper) {
 
 $here = (Get-Location).Path
 Write-Host "`nADPK lives in $here for good: don't move or rename that folder."
-if (Select-String -Path '.env' -Pattern '^[A-Za-z0-9_]+_KIE_API_KEY=.+' -Quiet -ErrorAction SilentlyContinue) {
+if (Select-String -Path '.env' -Pattern '^[A-Za-z0-9_]+_SUNRA_API_KEY=.+' -Quiet -ErrorAction SilentlyContinue) {
   Ok 'ADPK is ready.'
 } else {
   Write-Host 'One step left: open your AI agent in that folder and say "Finish setting up ADPK".'
-  Write-Host 'It helps you add your kie.ai key, the one key you need to start.'
+  Write-Host 'It helps you add your sunra.ai key, the one key you need to start.'
 }

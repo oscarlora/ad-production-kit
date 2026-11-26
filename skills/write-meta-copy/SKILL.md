@@ -1,6 +1,6 @@
 ---
 name: write-meta-copy
-description: Write the Meta ad's in-platform text — the headline and primary text that run in Ads Manager, not on the creative. Optional. Use when preparing an ad for Meta (make-image-ad's last step, or before upload-ads). Follows the writing rules in the write-copy skill.
+description: Write the Meta ad's in-platform text — the headline and primary text that run in Ads Manager, not on the creative. Every ad's last step, image or video, unless the brand's memory.md says otherwise. Follows the writing rules in the write-copy skill.
 ---
 
 # Write Meta copy
@@ -11,7 +11,13 @@ The text that runs in Meta Ads Manager, not on the creative. Writing rules and c
 ## Headline
 
 A call to action, 3 to 6 words. Start with a verb and carry a concrete benefit, offer, or number —
-"Switch To Steady Energy". No curiosity bait the ad or page doesn't pay off.
+"Switch To Steady Energy". An ad built on a study or a problem names her problem and the benefit (up to ~8 words):
+"Sensitive skin: switch to 1 ingredient, no preservatives". No curiosity bait the ad or page doesn't pay off.
+
+## Description
+
+Under ~6 words, a hook of its own: a callout or a reframe in her words ("It's not PMS, stress, or food", "Your
+body is texting you"), never a call to action (the button is one).
 
 ## Primary text
 
@@ -32,4 +38,6 @@ scenes the persona can feel → a customer quote with a number or timeframe → 
 For colder personas, keep the product out of the first third.
 
 The locked copy goes in the ad folder's `meta.md`: `**Headline**` over its text, then `**Primary text**` over its
-text. Studio's Meta copy step edits it in place, and the index refresh copies it into the record's `meta`.
+text, then `**Description**` when it has one. Several versions each go under their own heading (`## V1`, `## V2`, …),
+each with the same titles; Studio shows them as tabs. Studio's Meta copy step edits it in place, and the index
+refresh copies it into the record's `meta` (one entry per version).

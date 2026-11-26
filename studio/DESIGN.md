@@ -41,7 +41,7 @@ Kino editor). Structure is felt rather than seen. Dense and calm, built for scan
   list share this order (filters "Any …", sort Newest / Oldest). An ad's page puts back, ID and name, and the step tabs (names only) in that bar; its editor keeps the timeline (drag its top edge down to hide the tracks, simplified mode, or up to show them; a double click toggles)
   fixed at the bottom, with the preview and comments filling the space above (the comments under a bar like the top bar:
   the V1 · V2 switch, the guides), all on `--bg`.
-- The Board, the media library and the review link's page are one masonry grid (`lib/client/masonry.js`,
+- The Board, the media library, a Workflow step's generations (when no feed/Story pairs) and the review link's page are one masonry grid (`lib/client/masonry.js`,
   `app/gallery.css`): 4 columns from 1200px, 3 from 900, 2 from 640, else 1; each item keeps its own shape. The Workflow list caps at 64rem, centered; prose caps
   at 46rem.
 - Long text (prompts, persona detail, Meta copy) lives in the viewer's side panel, not in lists.
@@ -85,8 +85,9 @@ and nav buttons. A dashed border means empty or a draft.
   (estimated, or the voice take's own length once there is one), each after a muted icon; the hook in that sentence is
   a bold word that opens a list; one mini button on its
   right is the voice: Generate voice, then play / pause with the time ("0:12 / 2:09"), the button filling `--raised` as it plays and dragged across to go back or forward, and the word being said lit `--fg` on `--bg` in the table as it plays (karaoke: the take's own word times, from local Whisper once per take), Regenerate voice once the script
-  changes; no other player controls. Comments on the text list beside it past a full-height hairline, the editor's
-  panel (the same list and field): their quotes marked with `--fill-strong` and an underline; selected text (or rows
+  changes; no other player controls. A page split by `## V1`… headings shows one version at a time under a row of
+  `.chip` tabs (V1, V2…), each with its own count and voice. Comments on the text list beside it past a full-height hairline, the editor's
+  panel (the same list and field): their quotes marked with `--fill-strong` and an underline (the picked thread's in `--fg` at 26%); selected text (or rows
   picked, their menu's Comment) becomes the field's pill, else "This page"; a panel icon in their head hides them
   (remembered), and a mini button at the top right brings them back.
 - **Pages** `.pages-*`: the index is the Workflow list's rows (title, file, updated) under a group label; an open
@@ -105,7 +106,7 @@ and nav buttons. A dashed border means empty or a draft.
   change; Edit (while waiting) and Delete show on hover. Picked, it gets a dark ring and a reply field at its bottom, always
   open (the new comment's field and send arrow); a reply is the user's next bubble and reopens the comment. Hovered or
   pointed at from the timeline, a card lifts. In the editor the list is the Comments tab, in time order, of a side
-  panel (`--bg`, a hairline from the preview) right of the frame (under it on a narrow window). Its head is a row of
+  panel (`--bg`, a hairline from the preview) right of the frame (under a wide video on a narrow window). Its head is a row of
   icon tabs, the open one on `--fill` and named when the panel is over 300px wide (Comments with its open count · In use ·
   Library · Shared · Export with its percent while it runs · Settings), then a panel icon that closes it; closed, a
   panel icon in the preview's top right opens it, and the Comment tool opens it on Comments. Its left edge drags its width (the same hover grip, a double click back to 320px), holding at 240px and then snapping shut past that, and snapping open at 240px when dragged back; closed, the preview's right edge drags it out. Each comment is also a small numbered dot on the timeline's
@@ -119,9 +120,9 @@ and nav buttons. A dashed border means empty or a draft.
   picks a stretch for it: a faint `--fg` band with hairline edges over every track, its edges snapping
   to block edges (with Shift, as the playhead does, always to the nearest); a comment on a stretch draws a
   thin line along it through its dot. The ruler is the timeline's only head row, pinned on top as the tracks scroll under it.
-- **Image card** `ImageCard` (every generated image a step shows: drafts, finals, sheets, looks): a storyboard frame's
+- **Image card** `ImageCard` (every generated image or video a step shows: drafts, finals, sheets, looks, generations): a storyboard frame's
   card in a grid: its name ("V8 · Piel de bebe", the file name on hover), the picture at its own ratio (click opens the
-  viewer), the step's actions as mini buttons (a render's Approve, or the pressed Approved that moves it back to Drafts),
+  viewer; a video plays in place), the step's actions as mini buttons (Delete on a draft or generation, a render's Approve, or the pressed Approved that moves it back to Drafts),
   then the generation details (model, settings, prompt, references) folded under Details.
 - **Check box** `.check`: 18px, `--fill` with a hairline, `--radius-sm`; ticked, a `--fg` fill with a dark tick.
 - **Thread** `.ft-thread`: chat messages, `--radius` with the tail corner `--radius-sm`: the AI and the agent on the
@@ -163,7 +164,7 @@ and nav buttons. A dashed border means empty or a draft.
   presets, background, frame rate, loudness) are the side panel's Settings tab. Esc, its ×, or a press outside
   closes it; a drag never opens it. A clip's has its name with Split (at the playhead, dimmed when it is off the clip), Duplicate, Delete and Close, then one hairline-divided section per
   setting (Text, Timing, Layout, Style, Media, Volume), two fields a row; the optional ones (a text's Stroke,
-  Background and Shadow; a picture's Adjust: exposure, contrast, saturation, warmth, tint, gamma, vignette, grain, blur; Fade, Animation, Transition) are a muted title with a + that adds them, then a − that takes
+  Background and Shadow; a sound's Voice: Compress and EQ chips, Room and Echo, then each EQ band's dB; a picture's Adjust: exposure, contrast, saturation, warmth, tint, gamma, vignette, grain, blur; Fade, Animation, Transition) are a muted title with a + that adds them, then a − that takes
   them away. Style opens with its templates, a row of small black tiles each drawing "Aa" in a look (a picture's or shape's: a grey square with its corners, frame and shadow) (the brand's saved styles first, an × on hover removing one); a click applies one. A picked text whose look is new leads the row as a dashed Save tile. A color is a `.num` with its hex to type and a swatch that opens a small floating row: the brand's colors (from its DESIGN.md), then Custom for the browser's picker; the font is a `.num` that searches Google Fonts' families as it is typed. A number is one field `.num`, which drags sideways anywhere on it to change
   the value live (a click types it): its label, the value right-aligned, a faint unit; a keyframed one reads "keyed"; one off its default has its label in `--fg`, and a double click on the label resets it.
 - **Media** `.lib` (the side panel's tabs, the inspector's Replace): **In use** lists each file on the timeline, its

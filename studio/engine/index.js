@@ -30,7 +30,7 @@ export async function createEngine({ canvas, url, light = false, onOpen }) {
     doc = d;
     env?.motion.dispose();
     env = { W: d.W, H: d.H, fps: d.fps, k: canvas.width / d.W, cw: canvas.width, ch: canvas.height, grader, fx, scratch: {}, motion: motionKit(), mg: mgKit() };
-    const key = JSON.stringify([d.loudness, d.sounds, d.tracks.map((tr) => [tr.mute, tr.volume, tr.clips.map((c) => [c.type, c.src && url(c.src), c.at, c.end, c.in, c.rate, c.mute, c.volume, c.fadeIn, c.fadeOut, c.loop, c.beats])])]);
+    const key = JSON.stringify([d.loudness, d.sounds, d.tracks.map((tr) => [tr.mute, tr.volume, tr.clips.map((c) => [c.type, c.src && url(c.src), c.at, c.end, c.in, c.rate, c.mute, c.volume, c.fadeIn, c.fadeOut, c.loop, c.beats, c.eq, c.compress, c.room])])]);
     if (key !== audioKey) { sounds = null; audioKey = key; audio().catch(() => {}); } // decode ahead of play
     return d;
   }

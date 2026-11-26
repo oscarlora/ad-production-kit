@@ -52,17 +52,21 @@ const readRecord = (brandDirAbs, id) => readJson(join(brandDirAbs, 'outputs', 'j
 const readText = (brandDirAbs, p) => { try { return readFileSync(join(brandDirAbs, p), 'utf8'); } catch { return ''; } };
 
 // Strip a file entry to what the client renders; a same-stem .txt beside an image is its prompt, and with brandDirAbs an
-// image also gets its sidecar (readGen; the viewer's side panel).
+// image or video also gets its sidecar (readGen; the viewer's side panel).
 function present(files, all, brandDirAbs) {
   const byRel = new Map(all.map((f) => [f.rel, f]));
   const prompts = new Set();
   const list = files.map((f) => {
+    if (PLAN.test(f.rel)) {
+      const g = readJson(join(brandDirAbs, f.p), null);
+      return byRel.has(String(g?.out || '')) ? null : { name: f.rel, p: f.p, v: f.v, type: 'plan', gen: genOf(brandDirAbs, g) };
+    }
     const txt = f.type === 'image' && byRel.get(f.rel.replace(/\.[^.]+$/, '.txt'));
     if (txt) prompts.add(txt.rel);
-    const gen = brandDirAbs && f.type === 'image' && readGen(brandDirAbs, byRel, f);
+    const gen = brandDirAbs && (f.type === 'image' || f.type === 'video') && readGen(brandDirAbs, byRel, f);
     return { name: f.rel, p: f.p, v: f.v, type: f.type, ...(txt ? { prompt: { p: txt.p, v: txt.v } } : {}), ...(gen ? { gen } : {}) };
   });
-  return list.filter((f) => !prompts.has(f.name));
+  return list.filter((f) => f && !prompts.has(f.name));
 }
 
 // ---- storyboard.md ----
@@ -111,7 +115,11 @@ function parseStoryboard(md) {
 function readGen(brandDirAbs, byRel, f) {
   const stem = f.rel.replace(/\.[^./]+$/, ''), cut = stem.lastIndexOf('/') + 1;
   const side = byRel.get(`${stem.slice(0, cut)}gen/${stem.slice(cut)}.gen.json`) || byRel.get(`${stem}.gen.json`);
-  const g = side && readJson(join(brandDirAbs, side.p), null);
+  return side ? genOf(brandDirAbs, readJson(join(brandDirAbs, side.p), null)) : null;
+}
+
+// A sidecar, or a generation plan in the same shape, as the client shows it.
+function genOf(brandDirAbs, g) {
   if (!g) return null;
   const refs = (Array.isArray(g.refs) ? g.refs : []).map(({ role = 'ref', path = '' }) => {
     const p = String(path), name = p.split('?')[0].split('/').pop();
@@ -119,6 +127,32 @@ function readGen(brandDirAbs, byRel, f) {
     try { return { role, name, p, v: Math.round(statSync(join(brandDirAbs, p)).mtimeMs), type: typeOf(p) }; } catch { return { role, name }; }
   });
   return { model: g.model, provider: g.provider, at: g.at, params: g.params || {}, refs, prompt: g.prompt || '' };
+}
+
+// A voiceover ad's Voice step, one card per script sent to generate-voice (voice/<name>.txt): its speakers as
+// voice/voices.txt describes them, its lines, and its takes (voice/<name>[-<letter>].<audio>) with their sidecars.
+const VOICE_TAKE = /^voice\/([^/]+?)(?:-([a-z]))?\.(mp3|wav|m4a|aac|ogg)$/i;
+function voiceCards(brandDirAbs, folder, files) {
+  const byRel = new Map(files.map((f) => [f.rel, f]));
+  const voices = {};
+  let cur = null;
+  for (const l of readText(brandDirAbs, `outputs/${folder}/voice/voices.txt`).split(/\r?\n/)) {
+    const head = /^\s*\[(.+)\]\s*$/.exec(l), kv = /^\s*(description|voice_name):\s*(.*)$/i.exec(l);
+    if (head) voices[cur = head[1].trim()] = { name: cur, description: '', voice: '' };
+    else if (kv && cur) voices[cur][/voice/i.test(kv[1]) ? 'voice' : 'description'] = kv[2].trim();
+  }
+  const { take, picks = {} } = readJson(join(brandDirAbs, 'outputs', folder, 'voice.json'), {}) || {};
+  return files.filter((f) => /^voice\/[^/]+\.txt$/.test(f.rel) && f.rel !== 'voice/voices.txt').map((f) => {
+    const name = f.rel.slice(6, -4);
+    const lines = readText(brandDirAbs, f.p).split(/\r?\n/).filter((l) => l.trim() && !l.startsWith('#')).map((l) => {
+      const m = /^([^:]{1,40}):\s*(.*)$/.exec(l);
+      return m ? { who: m[1].trim(), text: m[2] } : { who: '', text: l.trim() };
+    });
+    const speakers = [...new Set(lines.map((l) => l.who).filter(Boolean))].map((w) => voices[w] || { name: w });
+    const takes = files.filter((t) => t.type === 'audio' && VOICE_TAKE.exec(t.rel)?.[1] === name)
+      .map((t) => ({ name: t.rel, p: t.p, v: t.v, picked: t.rel === (picks[name] || take), gen: readGen(brandDirAbs, byRel, t) }));
+    return { name, speakers, lines, takes };
+  });
 }
 
 // Shots matched to frames/frame-NN.* (else the 4:5 draft frame-NN-4x5.*) and clips/{clip,chunk}-NN[-<take>].* (b, c… or preview).
@@ -217,6 +251,9 @@ const ROOT_EXPORT = (f) => ROOT_VIDEO(f) || (!f.rel.includes('/') && f.type === 
 const ROOT_MD = (f) => !f.rel.includes('/') && f.type === 'md' && !/^(analysis|meta)\.md$/i.test(f.rel);
 const under = (dir, ...types) => (f) => f.rel.startsWith(`${dir}/`) && (!types.length || types.includes(f.type));
 const any = (...preds) => (f) => preds.some((p) => p(f));
+// A generation waiting for the user's go: clips/plans/<name>.json, a sidecar's shape plus out (its file in the ad
+// folder), shown as a card until out exists.
+const PLAN = /^clips\/plans\/[^/]+\.json$/;
 const EXPORTED = any(ROOT_VIDEO, under('final', 'video')); // edit-video exports to final/
 // Each step lists the files that evidence it (and optionally record fields); optional steps show only when they have files.
 // A step with a section shows those sections of the newest root .md (the brief); pick narrows them to matching blocks, cols to matching table columns;
@@ -227,27 +264,29 @@ const SCRIPT_TABLE = { section: /^(lines to camera|voice ?over|hooks|script)/i, 
 // Whether a brief has a step's section (with a block it picks), and the view that shows it.
 const hasSection = (blocks, def) => !!def.section && inSections(blocks, def.section).some((on, i) => on && (!def.pick || def.pick.test(blocks[i].src)));
 const viewOf = (def) => ({ only: def.section.source, pick: def.pick?.source, cols: def.cols?.source });
-// An image ad's Prompt step: the record's prompt, its settings, and its references and current render as brand-relative
-// files (record paths are repo-relative or absolute).
+// An older image ad's Plan step (no PLAN section): the record's prompt, its settings and its references as brand-relative
+// files (record paths are repo-relative or absolute). With `versions` ({ V1: prompt, … }), one tab per version.
 function promptPanel(g, brandDirAbs) {
   const file = (path) => {
     const abs = isAbsolute(path) ? path : resolve(repoRoot(), path);
     try { return { p: relative(brandDirAbs, abs).split('\\').join('/'), v: Math.round(statSync(abs).mtimeMs), name: basename(abs) }; } catch { return null; }
   };
+  const versions = g.versions && Object.entries(g.versions).map(([name, text]) => ({ name, text: displayText(text) }));
   return {
     text: displayText(g.prompt),
     settings: [['Model', g.model], ['Aspect', g.aspect], ['Resolution', g.resolution]].filter(([, v]) => v),
     refs: (g.refs || []).map(file).filter(Boolean),
-    output: g.output ? file(g.output) : null,
+    ...(versions?.length ? { versions } : {}),
   };
 }
 
 const FAMILIES = {
   image: [ // make-image-ad
-    { key: 'prompt', label: 'Prompt', panel: (rec, dir) => rec?.generation?.prompt && { prompt: promptPanel(rec.generation, dir) } },
+    // The brief's PLAN section (make-image-ad); an older ad without one shows its record's prompt instead.
+    { key: 'plan', label: 'Plan', section: /^plan/i,
+      fallback: (rec, dir) => (rec?.generation?.prompt || rec?.generation?.versions) && { prompt: promptPanel(rec.generation, dir) } },
     { key: 'drafts', label: 'Drafts', files: any(under('drafts', 'image'), (f) => !f.rel.includes('/') && f.type === 'image') },
     { key: 'final', label: 'Final', files: under('final', 'image'), done: (rec) => rec?.status === 'approved' },
-    { key: 'meta', label: 'Meta copy', files: (f) => f.rel === 'meta.md', fields: (rec) => Object.entries(rec?.meta || {}).map(([k, v]) => [k, displayText(v)]) },
   ],
   song: [ // make-ai-song
     { key: 'concept', label: 'Concept', files: ROOT_MD },
@@ -258,11 +297,11 @@ const FAMILIES = {
     { key: 'clips', label: 'Clips', files: under('clips', 'video') },
     { key: 'edit', label: 'Edit', files: EXPORTED },
   ],
-  voice: [ // voiceover / audio-story ads (generate-voice)
-    { key: 'script', label: 'Script', ...SCRIPT_TABLE, whole: true, files: under('voice', 'txt') },
+  voice: [ // Voiceovered Mashup and audio-story ads (generate-voice): the script's Line, then its What we see as the storyboard
+    { key: 'script', label: 'Script', ...SCRIPT_TABLE, cols: /^(#|line)$/i, whole: true },
     { key: 'voice', label: 'Voice', files: under('voice', 'audio') },
-    { key: 'broll', label: 'B-roll', optional: true, files: under('broll', 'image', 'video') },
-    { key: 'export', label: 'Export', files: ROOT_EXPORT },
+    { key: 'storyboard', label: 'Storyboard', script: true, ...SCRIPT_TABLE, files: under('broll', 'image', 'video') },
+    { key: 'edit', label: 'Edit', files: any(EXPORTED, ROOT_EXPORT) },
   ],
   ugc: [ // creator-filmed: write-copy's brief template, built section by section, then the edit
     { key: 'profile', label: 'Profile', optional: true, files: (f) => f.rel === 'references/profile.md' }, // an ad for a known creator: their profile, reels as media blocks
@@ -284,7 +323,7 @@ const FAMILIES = {
   ],
   overlay: [ // make-text-over-broll: text cards over B-roll, no one speaking
     { key: 'script', label: 'Script', ...SCRIPT_TABLE, whole: true },
-    { key: 'broll', label: 'B-roll', optional: true, files: under('clips', 'video', 'image') },
+    { key: 'broll', label: 'Generations', optional: true, files: any(under('clips', 'video', 'image'), (f) => PLAN.test(f.rel)) },
     { key: 'music', label: 'Music', optional: true, files: under('music', 'audio') },
     { key: 'edit', label: 'Edit', files: EXPORTED },
   ],
@@ -325,7 +364,7 @@ function genericSteps(brandDirAbs, family, files, rec) {
     const sec = hasSection(blocks, def);
     const own = [...(sec || (def.whole && brief) ? [brief] : []), ...(def.files ? files.filter(def.files) : [])];
     const fields = own.length ? [] : (def.fields?.(rec) || []).filter(([, v]) => v);
-    const extra = def.panel?.(rec, brandDirAbs) || null;
+    const extra = def.panel?.(rec, brandDirAbs, files) || (!sec && def.fallback?.(rec, brandDirAbs, files)) || null;
     if (def.optional && !own.length) continue;
     steps.push({
       key: def.key,
@@ -381,6 +420,14 @@ function animationSteps(brandDirAbs, folder, files, slides) {
   return { steps, storyboard: shots.length ? { blocking: sb.blocking, rows } : null };
 }
 
+// Every ad's last step: its Meta copy (meta.md, else the record's meta).
+function metaStep(brandDirAbs, files, rec) {
+  const own = files.filter((f) => f.rel === 'meta.md');
+  const fields = own.length ? [] : Object.entries(rec?.meta || {}).map(([k, v]) => [k, displayText(v)]).filter(([, v]) => v);
+  return { key: 'meta', label: 'Meta copy', script: true, done: !!(own.length || fields.length), // its primary text's length and voice (MdEditor's Spoken)
+    panel: { ...(fields.length ? { fields } : {}), ...(own.length ? { files: present(own, files, brandDirAbs) } : {}) } };
+}
+
 // Done / current / todo: the step after the furthest done step is current; gaps stay todo.
 function withStates(steps) {
   let last = -1;
@@ -401,6 +448,9 @@ function adWorkflow(brandDirAbs, folder) {
     const asked = footage.rows.filter((r) => !r.extra), n = asked.length, clipped = asked.filter((r) => r.clip).length;
     Object.assign(steps.find((s) => s.key === 'footage'), { done: true, count: n ? `${clipped}/${n}` : '', panel: { footage: true } });
   }
+  const voice = family === 'voice' && steps.find((s) => s.key === 'voice');
+  const cards = voice ? voiceCards(brandDirAbs, folder, files) : [];
+  if (cards.length) Object.assign(voice, { done: cards.every((c) => c.takes.length), panel: { voiceCards: cards } });
   // An edit document turns the last video step into the editor.
   const dir = join(brandDirAbs, 'outputs', folder);
   const edit = family === 'image' ? null : editInfo(dir);
@@ -411,6 +461,7 @@ function adWorkflow(brandDirAbs, folder) {
     const count = open ? `${open} comment${open === 1 ? '' : 's'}` : review ? `${review} to review` : last.count;
     Object.assign(last, { done: true, count, panel: { editor: true } });
   }
+  steps.push(metaStep(brandDirAbs, files, rec));
   return { ...head, status: rec?.status || '', steps: withStates(steps), storyboard, footage, edit, comments: docComments(dir) };
 }
 

@@ -17,7 +17,7 @@
 //     "scenes": [{ "start","end","keyframe","description" }],
 //     "transcript": { "language","text","segments":[{start,end,speaker,text}],"model",
 //                     "words":[{start,end,word,speaker}],"words_model" },   // Whisper's words when it ran
-//     "sprites": { "sheet","cols","rows","interval","frameW","frameH" },
+//     "sprites": { "sheets":[…],"cols","rows","interval","frameW","frameH" } (older records: "sheet"),
 //     "phash": "<hex>" | { "duration", "frames":[{t,h}] },  // near-duplicate fingerprint (lib/media-probe)
 //     "status": "probed|cataloged"
 //   }

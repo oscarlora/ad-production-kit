@@ -16,6 +16,12 @@ Straight from the link (Air short links work); no dry run. Files keep the creato
 The catalog's one Gemini pass (**catalog-media**) gives each clip the analysis and word-timed
 transcript the review reads, and puts it in the media library for later ads.
 A reshot take replaces the old one: delete the old file, then catalog the folder again.
+A delivery filmed as one long take gets cut into one clip per scene (`Body 3.mp4`), each ending ~0.3 s after
+its last sound found by loudness (high-passed for an s), never at a transcript's word end, which runs early.
+A clip with several tries of its line: list every try (count them by loudness, since a transcript merges
+them) and judge each on a sheet of her eyes every ~0.25 s across the whole try, not a start, middle and
+end. Eyes down or off the lens means she's reading or rehearsing: never the take, however clean it sounds.
+Record each try in the scene's `takes` (below), so the edit only ever uses the ones marked `use`.
 
 ## 2. Check against the script
 
@@ -51,14 +57,20 @@ Write `outputs/<ad>/footage.json`; Studio shows it on the ad's **Footage** step:
       "checks": {
         "line": { "ok": false, "note": "Said “most women”, which overclaims. Reshoot.", "reshoot": true },
         "action": { "ok": true }, "framing": { "ok": true }, "audio": { "ok": true }
-      }
+      },
+      "takes": [
+        { "from": 0.7, "to": 4.4, "note": "Reads the screen." },
+        { "from": 12.6, "to": 16.5, "use": true, "note": "To the lens, clean." }
+      ]
     }
   }
 }
 ```
 
 Keys are the brief's Scene names (`Hook 1`, `Body 3`, `B-roll 2`); paths are relative to the ad
-folder; `id` is the clip's library record. A note is the check's short verdict, naming every difference, not repeating what was asked:
+folder; `id` is the clip's library record; `takes` (seconds in the file) only when the clip holds more
+than one try. A line with no try to the lens fails `action` with `reshoot: true`, unless a phrase can be
+built from tries that are. A note is the check's short verdict, naming every difference, not repeating what was asked:
 
 - A failed check gets a note; add `reshoot: true` when the edit can't fix it.
 - A passed check that differs gets a note ending "Still works." One that matches needs none.
@@ -78,7 +90,8 @@ Fixes the edit can make, so they need no reshoot:
   first word and ends on its last; wordless sound is dropped.
 - **Repeats and filler openers** ("Let me explain" twice, a stray "Okay"): cut.
 - **A missing, clipped or mumbled word:** the creator's cloned voice re-says it (`tools/fix-voice.mjs patch`,
-  **generate-voice**) over B-roll, or over their own face when it's only a word or two. Never paste the
+  **generate-voice**) over B-roll, or over their own face when it's only a word or two, as its own dry clip in the
+  edit, matched to their recording there (**edit-video** Sound, `voice-match`). Never paste the
   word from another take: it sounds pasted. Without a clone, keep the line as said and fix the claim on
   screen (a dropped "about" → the exact figure in the small print).
 - **A mirrored label:** flip **every** clip of that camera in place (`ffmpeg -vf hflip` into a temp
@@ -87,5 +100,5 @@ Fixes the edit can make, so they need no reshoot:
 ## 4. Edit
 
 Then build the edit in **edit-video** straight away: one document per hook (`edit.json` with Hook 1, hook versions on it for the
-others), from the files in `footage.json` (`tighten` reuses their library transcripts), with the fixes above,
+others), from the files in `footage.json`, only their `use` takes where a clip lists `takes` (`tighten` reuses their library transcripts), with the fixes above,
 what the user's comments asked for, and the brief's storyboard (style: **edit-video**, Pick the style).

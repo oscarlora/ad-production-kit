@@ -62,7 +62,7 @@ export function editInfo(dir) {
 // Returns the saved comment (null when removed).
 export function saveComment(dir, comment) {
   const t = Number(comment?.t), text = String(comment?.text || '').trim(), file = comment?.file && String(comment.file);
-  if (file ? !/^([^\\\0]+\.md|footage\.json)$/i.test(file) || file.split('/').includes('..') || !existsSync(join(dir, file)) : !Number.isFinite(t) || t < 0) throw new Error('a comment needs a time, a .md file or footage.json');
+  if (file ? !/^([^\\\0]+\.md|footage\.json|clips\/plans\/[^/\\\0]+\.json)$/i.test(file) || file.split('/').includes('..') || !existsSync(join(dir, file)) : !Number.isFinite(t) || t < 0) throw new Error('a comment needs a time, a .md file, footage.json or a generation plan');
   if (!text) throw new Error('a comment needs text');
   const edit = file && comment.edit ? { where: String(comment.edit.where || '').slice(0, 200), from: String(comment.edit.from ?? ''), to: String(comment.edit.to ?? '') } : null;
   const deleted = !!(edit && comment.deleted);
@@ -116,8 +116,11 @@ export function removeComment(dir, id) {
 export function pickVoice(dir, take) {
   const rel = String(take || '');
   if (!/^(voice|audio)\/[^/\\\0]+\.(mp3|wav|m4a|aac|ogg)$/i.test(rel) || !existsSync(join(dir, rel))) throw new Error('no such voice take');
-  writeFileSync(join(dir, 'voice.json'), JSON.stringify({ take: rel }, null, 2) + '\n');
-  if (existsSync(join(dir, 'storyboard.md'))) saveComment(dir, { file: 'storyboard.md', text: `Picked the voice take ${basename(rel)}: retime the storyboard to it.` });
+  // take: the latest pick (animation's narration); picks: one per voice script (voice/<name>[-<letter>].*).
+  const prev = readJson(join(dir, 'voice.json'), {}) || {}, name = basename(rel).replace(/(-[a-z])?\.[^.]+$/i, '');
+  writeFileSync(join(dir, 'voice.json'), JSON.stringify({ take: rel, picks: { ...prev.picks, [name]: rel } }, null, 2) + '\n');
+  const brief = existsSync(join(dir, 'storyboard.md')) ? 'storyboard.md' : readdirSync(dir).find((f) => /\.md$/i.test(f) && f !== 'meta.md');
+  if (brief) saveComment(dir, { file: brief, text: `Picked the voice take ${basename(rel)}${brief === 'storyboard.md' ? ': retime the storyboard to it' : ''}.` });
 }
 
 // The user's review of a footage.json scene: ticks ({ <check>: bool }, merged into theirs) and/or decision ('approved'
@@ -221,6 +224,23 @@ export function moveRender(dir, file) {
     refreshIndex(outputs);
   }
   return { to, file: `${renames[0][1]}.${m[3]}` };
+}
+
+// Delete: a draft render (with its same-stem prompt), a generated clip or still in clips/ (with its sidecar unless
+// another file of the same stem still uses it) or a generation plan (clips/plans/), gone for good, here and from the bucket.
+export function discardRender(dir, file) {
+  const m = /^(drafts|clips)\/([^/\\\0]+)\.(png|jpe?g|webp|gif|mp4|mov|webm)$/i.exec(String(file || ''));
+  const plan = /^clips\/plans\/[^/\\\0]+\.json$/i.test(String(file || ''));
+  if ((!m && !plan) || (m && m[1] === 'drafts' && !/^(png|jpe?g|webp|gif)$/i.test(m[3])) || !existsSync(join(dir, file))) throw new Error('no such generation');
+  const [, sub, stem] = m || [];
+  const same = m ? readdirSync(join(dir, sub)).filter((n) => n.startsWith(`${stem}.`)) : [];
+  const gone = sub === 'drafts' ? same.filter((n) => /^([a-z]+|gen\.json)$/i.test(n.slice(stem.length + 1))).map((n) => `drafts/${n}`) : [file];
+  const lastOfStem = sub === 'drafts' || same.length === 1;
+  if (m && lastOfStem && existsSync(join(dir, sub, 'gen', `${stem}.gen.json`))) gone.push(`${sub}/gen/${stem}.gen.json`);
+  gone.forEach((f) => rmSync(join(dir, f)));
+  const brand = resolve(dir, '..', '..'); // push never deletes, so clear each file from the bucket (no-op without R2 keys)
+  for (const f of gone) spawn(process.execPath, [join(repoRoot(), 'tools', 'sync-brand.mjs'), '--remove', brand, `outputs/${basename(dir)}/${f}`], { cwd: repoRoot(), stdio: 'ignore' }).on('error', () => {});
+  return { ok: true };
 }
 
 // Run tools/edit-video.mjs export in the background; its progress lands in .export.json.

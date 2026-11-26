@@ -18,7 +18,7 @@ Built on what I ([@oscarlorak](https://x.com/oscarlorak)) learned making ads for
 
 ## What you can do with it
 
-- **Image ads:** static ads with high product fidelity, or animated GIFs.
+- **Image ads:** static ads with high product fidelity, laid out in code, generated, or both.
 - **Scripts:** for creators to film, or for any video.
 - **Podcast video ads:** clips of AI characters that feel taken from a long-form podcast.
 - **Song video ads:** animated characters singing a relatable story while selling your product.
@@ -82,12 +82,12 @@ ADPK works inside your AI agent: you talk to the agent, and it uses ADPK to make
    It installs ADPK in a folder in your user folder (`ad-production-kit`), or one you pick, such as
    Documents. ADPK stays in that folder for good: don't move it. Click **Allow** when it asks to run
    the install. On a Mac, if a window asks to install Apple's command line tools, click **Install**.
-3. **Get your kie.ai key and paste it in the chat when the agent asks.** [kie.ai](https://kie.ai) is
+3. **Get your sunra.ai key and paste it in the chat when the agent asks.** [sunra.ai](https://sunra.ai) is
    the one service ADPK needs: through a single account it runs every AI model ADPK uses to make
-   images, video, voices, music and sound effects. You pay as you go, with credits.
-   1. Sign up at [kie.ai](https://kie.ai).
+   images, video, voices, music and sound effects. You pay as you go.
+   1. Sign up at [sunra.ai](https://sunra.ai).
    2. Add credits on its billing page.
-   3. Open [API Keys](https://kie.ai/api-key), create a key and copy it.
+   3. Open [API tokens](https://sunra.ai/dashboard/api-tokens), create a token and copy it.
 4. **Set up cloud storage (recommended).** A [Cloudflare R2](https://www.cloudflare.com/developer-platform/r2/)
    bucket keeps your brand's media in the cloud: the studio streams it, your computer keeps only light
    previews, and a team can share it. The agent walks you through it; you paste the four keys into

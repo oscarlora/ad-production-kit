@@ -5,7 +5,7 @@ description: Make an ad modeled on a reference — another brand's ad or post th
 
 # Replicate ad
 
-Keep the reference's **structure** (order of beats, text style, pacing, music or not); write new
+Keep the reference's **structure** (order of beats, text style, pacing, music or not), set in the brand's fonts; write new
 words for this brand and persona, and make it from the brand's footage.
 
 1. **Swipe the reference:** `node tools/catalog-media.mjs --brand <brand dir> --source "<link>" --swipe`.

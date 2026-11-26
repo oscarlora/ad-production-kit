@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// generate-voice.mjs — generate voiceovers on kie.ai (models: tools/lib/providers.mjs MODELS).
+// generate-voice.mjs — generate voiceovers on sunra.ai (models: tools/lib/providers.mjs MODELS).
 // Each saved file gets a gen/<stem>.gen.json sidecar.
 
 import { readFile } from 'node:fs/promises';
@@ -7,26 +7,32 @@ import { resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { die, parseArgs, usage } from './lib/catalog.mjs';
 import {
-  blocked, envHelp, errorText, fetchResult, gatewayClient, kieJob, logGatewayWarnings, pickModel, runHelp, runOpts, runProviders, saveResults,
-  sunraJob, times, userError, workspaceKeys, writeSidecars,
+  envHelp, errorText, fetchResult, pickModel, runHelp, runOpts, runProviders, saveResults, sunraJob, times, workspaceKeys, writeSidecars,
 } from './lib/providers.mjs';
 
-const HELP = `generate-voice.mjs — voiceover generator (kie.ai)
+// The voices sunra's Gemini TTS takes.
+const VOICES = ['Zephyr', 'Puck', 'Charon', 'Kore', 'Fenrir', 'Leda', 'Orus', 'Aoede', 'Callirrhoe', 'Autonoe', 'Enceladus', 'Iapetus',
+  'Umbriel', 'Algieba', 'Despina', 'Erinome', 'Algenib', 'Rasalgethi', 'Laomedeia', 'Achernar', 'Alnilam', 'Schedar', 'Gacrux', 'Pulcherrima',
+  'Achird', 'Zubenelgenubi', 'Vindemiatrix', 'Sadachbia', 'Sadaltager', 'Sulafat'];
+const FLAGS = ['script-file', 'out', 'model', 'unlisted-model', 'voice-name', 'voices-file', 'format', 'num', 'timeout', 'provider'];
+
+const HELP = `generate-voice.mjs — voiceover generator (sunra.ai)
 
   node tools/generate-voice.mjs --script-file <vo.txt> --voice-name Kore --out <vo-A.mp3>
 
 Required:
   --script-file <path>     One "LABEL: text" line per spoken line, in order; blank lines and
-                           #-comments are skipped
+                           #-comments are skipped. Max 5,000 characters of spoken text
   --out <path>             Output audio path
 
 Optional:
   --model <name>           gemini-3.8-flash-tts (default; the only one): 1-2 speakers
   --voice-name <v[,v]>     A prebuilt voice per speaker, in order of first line (default Kore, then
-                           Puck; 70 voices, e.g. Kore, Puck, Charon, Zephyr, Leda). A voices-file voice wins
+                           Puck). A voices-file voice wins. The 30 voices:
+${[0, 6, 12, 18, 24].map((i) => `                           ${VOICES.slice(i, i + 6).join(', ')}`).join('\n')}
   --voices-file <path>     Each character once (format below)
   --format <ext>           mp3 (default) | wav
-${runHelp(600, { providers: 'sunra: 30 of the voices, 5,000 characters. Gateway: one speaker' })}
+${runHelp(600, { providers: 'No AI Gateway here: sunra only' })}
 
 Lines may carry Gemini tone tags in angle brackets (<laugh>, <sigh>, <short pause>, <whispers>, ...).
 
@@ -39,10 +45,6 @@ Voices file: one block per character:
 ${envHelp()}`;
 
 const KEYS = { description: 'description', voice_name: 'voiceName' };
-// The voices sunra's Gemini TTS takes.
-const SUNRA_VOICES = ['Zephyr', 'Puck', 'Charon', 'Kore', 'Fenrir', 'Leda', 'Orus', 'Aoede', 'Callirrhoe', 'Autonoe', 'Enceladus', 'Iapetus',
-  'Umbriel', 'Algieba', 'Despina', 'Erinome', 'Algenib', 'Rasalgethi', 'Laomedeia', 'Achernar', 'Alnilam', 'Schedar', 'Gacrux', 'Pulcherrima',
-  'Achird', 'Zubenelgenubi', 'Vindemiatrix', 'Sadachbia', 'Sadaltager', 'Sulafat'];
 
 function parseVoicesFile(text) {
   const profiles = {};
@@ -90,6 +92,7 @@ function transcode(audio, want) {
 
 async function main() {
   const args = parseArgs(process.argv.slice(2), { help: HELP });
+  for (const k of Object.keys(args)) if (k !== '_' && !FLAGS.includes(k)) die(`unknown flag --${k} (see --help)`);
   if (!args['script-file']) usage(HELP);
   if (!args.out) die('--out is required');
   const { W } = workspaceKeys(args.out);
@@ -108,44 +111,20 @@ async function main() {
   if (speakers.length > 2) die(`${entry.name} takes at most 2 speakers (got ${speakers.length}: ${speakers.join(', ')}).`);
   const voiceOf = (label) => { const i = speakers.indexOf(label); return characters[label]?.voiceName || voiceNames[i] || ['Kore', 'Puck'][i]; };
   if (speakers.length === 2 && voiceOf(speakers[0]) === voiceOf(speakers[1])) die(`both speakers resolve to voice ${voiceOf(speakers[0])} — give each a different voice.`);
-  const id = (label) => `Speaker ${speakers.indexOf(label) + 1}`;
-  const input = {
-    speakers: speakers.map((l) => ({ speaker_id: id(l), voice_name: voiceOf(l) })),
-    dialogue_turns: turns.map((t) => ({ speaker_id: id(t.label), text: t.text, ...(characters[t.label]?.description ? { style: characters[t.label].description } : {}) })),
-  };
-  const runKie = async () => {
-    console.error(`kie       ${entry.kie}  voices=${input.speakers.map((s) => s.voice_name).join(',')}  turns=${turns.length}`);
-    return Promise.all((await times(num, () => kieJob(entry.kie, input, timeout))).map(fetchAudio));
-  };
+  const odd = speakers.map(voiceOf).filter((v) => !VOICES.includes(v));
+  if (odd.length) die(`no voice ${odd.join(', ')}: pick from --help.`);
+  const chars = turns.reduce((n, t) => n + t.text.length, 0);
+  if (chars > 5000) die(`the script is ${chars} characters; the limit is 5,000.`);
   // One speaker: text-to-speech; two: text-to-dialogue, a turn per line.
-  const runSunra = async () => {
-    const odd = speakers.map(voiceOf).filter((v) => !SUNRA_VOICES.includes(v));
-    if (odd.length) throw blocked(`sunra has no voice ${odd.join(', ')}.`);
-    if (turns.reduce((n, t) => n + t.text.length, 0) > 5000) throw blocked('sunra takes up to 5,000 characters of script.');
-    const style = (label) => characters[label]?.description || undefined;
-    const [op, body] = speakers.length === 1
-      ? ['text-to-speech', { text: turns.map((t) => t.text).join('\n'), voice: voiceOf(speakers[0]), style: style(speakers[0]) }]
-      : ['text-to-dialogue', { inputs: turns.map((t) => ({ text: t.text, voice: voiceOf(t.label), style: style(t.label) })) }];
+  const style = (label) => characters[label]?.description || undefined;
+  const [op, body] = speakers.length === 1
+    ? ['text-to-speech', { text: turns.map((t) => t.text).join('\n'), voice: voiceOf(speakers[0]), style: style(speakers[0]) }]
+    : ['text-to-dialogue', { inputs: turns.map((t) => ({ text: t.text, voice: voiceOf(t.label), style: style(t.label) })) }];
+  const sunra = async () => {
     console.error(`sunra     ${entry.sunra}/${op}  voices=${speakers.map(voiceOf).join(',')}  turns=${turns.length}`);
     return Promise.all((await times(num, () => sunraJob(`${entry.sunra}/${op}`, body, timeout))).map((o) => fetchAudio(o.audio.url)));
   };
-  // The Gateway's speech call takes one voice.
-  const runGateway = async () => {
-    if (speakers.length > 1) throw userError('the AI Gateway speech call takes one speaker.');
-    const direction = characters[speakers[0]]?.description;
-    const { ai, gw } = await gatewayClient(process.env.AI_GATEWAY_API_KEY, timeout);
-    console.error(`gateway   ${entry.gateway}  voice=${voiceOf(speakers[0])}`);
-    return times(num, async () => {
-      const r = await ai.generateSpeech({
-        model: gw.speechModel(entry.gateway), text: turns.map((t) => t.text).join('\n'), voice: voiceOf(speakers[0]),
-        ...(direction ? { instructions: `Voice and delivery: ${direction}` } : {}),
-        maxRetries: 0,
-      });
-      logGatewayWarnings(r.warnings);
-      return transcode({ bytes: r.audio.uint8Array, format: r.audio.format }, format);
-    });
-  };
-  const { results, provider } = await runProviders({ entry, provider: args.provider, ws: W, kie: runKie, sunra: runSunra, gateway: runGateway });
+  const { results, provider } = await runProviders({ entry, provider: args.provider, ws: W, sunra });
   const saved = await saveResults(results, args.out, { fallbackExt: format });
   await writeSidecars(saved, {
     tool: 'generate-voice', model: entry.name, provider, prompt: scriptText.trim(),

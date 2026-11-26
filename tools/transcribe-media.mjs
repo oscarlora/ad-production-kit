@@ -2,7 +2,7 @@
 // transcribe-media.mjs — any audio/video clip -> transcript JSON (lib/transcribe.mjs).
 // A file in the brand's library (same bytes, anywhere under the brand) reuses its catalog transcript.
 // --words: local Whisper's words (whisper.cpp) replace Gemini's text, the final transcript, written back
-// to the file's record when it has none yet. Without a kie key for a transcript it exits 3 (SKIP).
+// to the file's record when it has none yet. Without a sunra key for a transcript it exits 3 (SKIP).
 
 import { writeFileSync, mkdirSync, existsSync, readFileSync, rmSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
@@ -22,12 +22,12 @@ Optional:
   --out <path>             Output JSON (default: alongside the input as <name>.transcript.json)
   --words                  Words and their timings from local Whisper (for captions and cuts),
                            replacing Gemini's text
-  --workspace <WS>         Workspace whose kie key to use when the input isn't under workspaces/<WS>/
+  --workspace <WS>         Workspace whose sunra key to use when the input isn't under workspaces/<WS>/
   --script <text file>     The text the clip reads (a script's voice take): times each of its words with
                            local Whisper, no cloud call → { words:[{word,start,end}] }, one per word
 
-Transcripts: Gemini on kie.ai (<WS>_KIE_API_KEY; optional fallbacks when kie fails: <WS>_SUNRA_API_KEY,
-then <WS>_AI_GATEWAY_API_KEY).
+Transcripts: Gemini on sunra.ai (<WS>_SUNRA_API_KEY; optional fallback when sunra fails:
+<WS>_AI_GATEWAY_API_KEY).
 
 Output: { model, language, text, segments:[{start,end,speaker,text}],
           words?:[{start,end,word,speaker}], words_model?, disagree?:[{at,whisper,gemini}] (words to check) }`;
@@ -65,7 +65,7 @@ async function main() {
     console.error(`transcript from catalog record ${rec.id}`);
     result = rec.transcript;
   } else {
-    if (!keys.kie && !keys.sunra) { console.error(`SKIP: no kie key — add ${(ws || '<WS>').toUpperCase()}_KIE_API_KEY to .env (or pass --workspace)`); process.exit(3); }
+    if (!keys.sunra) { console.error(`SKIP: no sunra key — add ${(ws || '<WS>').toUpperCase()}_SUNRA_API_KEY to .env (or pass --workspace)`); process.exit(3); }
     const track = audioTrack(input);
     try {
       if (!track || track.silent) result = { model: ANALYSIS_MODEL, language: '', text: '', segments: [] };
@@ -89,7 +89,7 @@ async function main() {
   if (result.disagree?.length) console.error(`check these words (Whisper's kept): ${result.disagree.map((d) => `${d.at}s "${d.whisper}" (Gemini: "${d.gemini}")`).join(', ')}`);
   mkdirSync(dirname(out), { recursive: true });
   writeFileSync(out, JSON.stringify(result, null, 2) + '\n');
-  console.error(`segments  ${result.segments.length}${result.words ? `  words ${result.words.length} (${result.words_model || 'none'})` : ''}  [${result.language || '—'}]${spend.credits || spend.usd ? `  ${spendText()}` : ''}`);
+  console.error(`segments  ${result.segments.length}${result.words ? `  words ${result.words.length} (${result.words_model || 'none'})` : ''}  [${result.language || '—'}]${spend.sunra || spend.usd ? `  ${spendText()}` : ''}`);
   console.log('Saved: ' + out);
 }
 
