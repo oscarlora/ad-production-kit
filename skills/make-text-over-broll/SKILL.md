@@ -44,7 +44,9 @@ on another one uses that edit's own song file (a library clip of a similar name 
 Write `edit.json` (**edit-video**): a Video track with one clip per scene (`fit: cover`), a Text track
 with one clip per card (a stacked card puts each line on its own track, those tracks in one `group`
 named for the card), and the Music track. For a vertical Meta ad, text stays inside the 4:5 safe zone
-(y 285–1635) and clear of the shot's subject. Each version is its own edit file sharing the body
+(y 285–1635) and clear of the shot's subject; a card that would hide the product splits it instead (the same
+clip in the top and bottom halves). Text that types (`reveal: { letters: true }`) gets a key click per letter at
+its moment, one sound file built from single clicks, never a looped typing recording. Each version is its own edit file sharing the body
 (**edit-video**'s versions). Run `check` and a `frames` sheet across every card (nothing cut off, each
 card readable over its shot), then the user reviews on Studio's Edit step; **edit-video** owns comments
 and export.

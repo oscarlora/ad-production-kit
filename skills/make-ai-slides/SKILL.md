@@ -133,3 +133,6 @@ them in the brief's SLIDES table (Slide · Title · Drawing) and cite one per li
   check them on a contact sheet against the script and flag what's off, then make a PDF they can cast.
 - Do's: stand beside the TV and frame the whole screen; click to the next slide as each line starts
   (the editor cuts the clicks).
+- In the edit, cut between them at the TV and each slide full screen (white, captions below), every few
+  seconds: the slide on the words it shows, them while they point at something. A slide stays up wherever
+  the TV is off or out of frame.

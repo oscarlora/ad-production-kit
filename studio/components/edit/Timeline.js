@@ -5,8 +5,8 @@
 // The pointer over the lanes skims: the preview shows that moment, and a click on an empty lane moves the playhead there.
 // A click picks a clip or caption line (Shift or ⌘: several, to change together) and opens its settings over it
 // (onInspect(where it was clicked)); dragging it moves it (onto another track's row too, or the ruler's for a new
-// top track), dragging an edge trims it, leaving a gap (by its name bar: changes its speed to fill the space) (both snap to block edges and
-// the playhead). Pinch or ⌘-scroll zooms on the pointer, + and - on
+// top track; a video or sound in a run of touching clips swaps places within the run, and past its ends lands in the gap), dragging an edge trims it, leaving a gap (by its name bar: changes its speed to fill the space) (both snap to block edges and
+// the playhead). Pinch or ⌘-scroll zooms on the pointer (zoom and scroll kept per edit while Studio is open), + and - on
 // the playhead, Shift+Z fits the whole edit, from the whole edit in view down to single frames; zoomed in, the timeline scrolls sideways and follows the playhead.
 // A track's name drags up or down to reorder the tracks and renames on a double click (onRename); hovered, it shows a bin that deletes the track (onRemove). Its eye hides its picture in the preview only; its speaker mutes or unmutes it in the edit. A track with no clips isn't shown.
 // A click on a track's name picks it (Shift or ⌘: several); ⌘G groups the picked tracks, ⇧⌘G takes them out of their group.
@@ -15,7 +15,7 @@
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { hasSound, keyed, tin } from '../../engine/doc.js';
 import { clock } from '../../lib/client/format.js';
-import { isTyping, useStored } from '../../lib/client/hooks.js';
+import { isTyping, storedMap, useStored } from '../../lib/client/hooks.js';
 import { IcEye, IcEyeOff, IcMute, IcRight, IcSound, IcTrash, IcUngroup } from '../icons.js';
 import Film from '../Film.js';
 import Wave from '../Wave.js';
@@ -27,6 +27,8 @@ export const labelOf = (c) => (c.type === 'text' ? String(c.text).replace(/\{([^
 const SNAP = 8;
 const EDGE = 12; // px from a block's end that grab its edge (a cut's handle, .tl-cut, takes the outer 5 of it)
 const PX_PER_FRAME = 12; // the closest zoom: every frame a tick
+// Each edit's zoom and sideways scroll (by viewKey), remembered in this browser, so the timeline is as it was left.
+const views = storedMap('ad-production-kit-studio:views');
 // Every block edge (clips and caption lines), for a dragged stretch to snap to.
 const edgesOf = (doc) => [0, doc.duration || 0, ...doc.tracks.flatMap((tr) => tr.clips.flatMap((c) => (c.lines ? c.lines.flatMap((l) => [l.at, l.end]) : [c.at, c.end])))];
 const KEYED = ['x', 'y', 'w', 'h', 'scale', 'rotate', 'opacity', 'blur'];
@@ -228,7 +230,7 @@ const GroupRow = memo(function GroupRow({ name, members, open, dur, off, sel, ov
 // gap: the picked empty stretch, { track (name), range }; onGap(track, t) reports a click on an empty spot (null track:
 // none); onCloseGap(only) closes the picked one, on every track (gap.all: it is clear on all of them) or that one only.
 // A gap is a track's ({ track }) or a group row's ({ group }), as onGap reports it.
-export default function Timeline({ doc, t, playing, comments, nums, lib, lit, range, picking, onRange, onSeek, onPick, onHover, off, onToggle, onMute, sel, onSelect, onSelectMany, gap, onGap, onCloseGap, onGroup, onUngroup, onRenameGroup, onOrderGroup, onMoveStretch, onJoin, onCopy, onDragMany, onMoveMany, onInspect, onDrag, onRetime, onOrder, onRemove, onRename, onSkim, url, children }) {
+export default function Timeline({ viewKey, doc, t, playing, comments, nums, lib, lit, range, picking, onRange, onSeek, onPick, onHover, off, onToggle, onMute, sel, onSelect, onSelectMany, gap, onGap, onCloseGap, onGroup, onUngroup, onRenameGroup, onOrderGroup, onMoveStretch, onJoin, onCopy, onDragMany, onMoveMany, onInspect, onDrag, onRetime, onOrder, onRemove, onRename, onSkim, url, children }) {
   const dur = doc.duration || 1;
   const edges = useMemo(() => edgesOf(doc), [doc]);
   const pick = useRef(null); // the dragged stretch's fixed end
@@ -242,8 +244,17 @@ export default function Timeline({ doc, t, playing, comments, nums, lib, lit, ra
   const scrubbed = (e) => (e.shiftKey ? nearest(timeAt(e)[0]) : timeAt(e)[0]);
 
   // Zoom: 1 fits the edit in the timeline's width. The time under `keep.x` (px into the lanes' view) stays there.
-  const [zoom, setZoom] = useState(1);
+  const [left0] = useState(() => views.get(viewKey)?.left); // read before the effects below note the fresh view
+  const [zoom, setZoom] = useState(() => views.get(viewKey)?.zoom || 1);
   const scroller = useRef(null), keep = useRef(null), now = useRef({});
+  const noteView = () => scroller.current && views.set(viewKey, { zoom: now.current.zoom, left: scroller.current.scrollLeft });
+  useEffect(() => { noteView(); }, [zoom]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { // back where it was, once the lanes have their width
+    if (!left0) return undefined;
+    const put = () => { if (scroller.current) scroller.current.scrollLeft = left0; };
+    const id = requestAnimationFrame(() => requestAnimationFrame(put));
+    return () => cancelAnimationFrame(id);
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
   now.current = { zoom, t, dur };
   const view = () => { const el = scroller.current, name = el.querySelector('.tl-name').offsetWidth; return { el, name, w: el.clientWidth - name }; };
   const zoomBy = (k, time, x) => {
@@ -324,7 +335,7 @@ export default function Timeline({ doc, t, playing, comments, nums, lib, lit, ra
     const home = e.currentTarget.closest('.tl-track');
     const stretch = (mode === 'start' || mode === 'end') && li == null && inBar(e); // an edge of the name bar changes the speed to fit
     // A video or sound in a run of touching clips, dragged along its own track, moves its whole stretch of the edit
-    // (every track's layers over it) to the cut nearest the pointer (onMoveStretch): lines swap places.
+    // (every track's layers over it) to the cut nearest the pointer (onMoveStretch): lines swap places. Past the run's ends it moves freely.
     const own = doc.tracks.find((tr) => tr.clips.some((x) => x.id === c.id))?.clips || [], run = [own.find((x) => x.id === c.id) || c];
     if (mode === 'move' && li == null && (c.type === 'video' || c.type === 'audio')) {
       for (let x; (x = own.find((y) => Math.abs(y.end - run[0].at) < 1e-3));) run.unshift(x);
@@ -349,8 +360,8 @@ export default function Timeline({ doc, t, playing, comments, nums, lib, lit, ra
         insert = undefined;
         return setDrag({ copy: true, d, to: to ?? home.dataset.track, ghost: { at: b.at + d, end: b.end + d, text: labelOf(c) } });
       }
-      if (cuts.length && to == null) {
-        const p = ((ev.clientX - lane.left) / lane.width) * dur;
+      const p = ((ev.clientX - lane.left) / lane.width) * dur;
+      if (cuts.length && to == null && p >= run[0].at && p <= run.at(-1).end) {
         d = ((ev.clientX - x0) / lane.width) * dur;
         insert = cuts.reduce((best, x) => (Math.abs(x - p) < Math.abs(best - p) ? x : best));
         return setDrag({ id: c.id, li, mode, d, insert });
@@ -524,7 +535,7 @@ export default function Timeline({ doc, t, playing, comments, nums, lib, lit, ra
   </>;
 
   return (
-    <div className="tl" ref={scroller} style={{ '--tl-zoom': zoom }}>
+    <div className="tl" ref={scroller} style={{ '--tl-zoom': zoom }} onScroll={noteView}>
       <div className="tl-in" onPointerMove={onSkimMove} onPointerLeave={() => skim != null && skimTo(null)} onPointerDown={lasso}>
       <div className="tl-track tl-track--head" data-drop={drag?.to === '' || undefined}>
         <div className="tl-name tl-transport">{children}</div>

@@ -17,8 +17,9 @@ Decide everything; never leave a choice to the model (no "water or can").
 - **A product whose label must read goes first in the references and fills about a third of the
   frame height**; small, or listed after the people, it gets its label redrawn. Keep fingers off
   the label. In a stylized world (stop-motion, 3D), the real product photo still sets the label: ask
-  only for the scene's light and material on it. A generated product sheet is never a reference: the
-  video workflows crop the real product from a store photo into the ad's `sheets/product.png`.
+  only for the scene's light and material on it. A generated product sheet is never a reference (the
+  video workflows crop the real product from a store photo into the ad's `sheets/product.png`), except
+  in a drawn style, where the drawn product sheet (**make-ai-animation** step 4) is.
 - **A product held in a hand needs an in-hand reference.** Add a photo of it held in a hand (**search-media**), cropped to the hand and product (a face in it takes over the character), and tell the model to match that product-to-hand size; the packshot alone gets the scale wrong. What comes out of it (capsules, gummies, powder) gets its own real close-up too, or the model invents it.
 - **Each generation is stateless.** Describe the final image, never an edit of a previous attempt (no "don't do X" caveats about a prior output). Hard requirements (element counts, "natural undistorted proportions", single image) go in the prompt's constraints. To fix an ad, rebuild the whole prompt fresh; never add product-appearance or dimension language to force a fix.
 - **Revisions regenerate — never edit a previous render.** For any revision (ad, frame, clip), fold the change into the prompt that made it (an ad's is in its record) and generate fresh with the original refs. No image-to-image edit pass on a prior render, and don't ask edit-vs-regenerate (image edits stay fine for preparing base photos, or when the user asks). When recasting real footage, the base is always **the original source frame**, with a short prompt naming only the change. To keep a person across shots, add a **face-only crop** (head and hair) from their approved frame and say "use image 2 only for the face and hair, nothing else". Never feed a whole generated frame back as a reference: each pass gets crisper until it reads fake (except an approved
@@ -29,7 +30,8 @@ still a video edit takes as its look: **write-video-prompt**).
 
 - **Every word is an instruction, and the model may take it literally.** A word with a second meaning
   can turn into it: "marigold dress" grew a flower. Use words with one meaning, and state speed,
-  size and timing outright instead of implying them.
+  size and timing outright instead of implying them. Say each thing once, and only what you want, never
+  what to avoid: a "no Y" pulls the model toward Y, and a "keep X" that the change needs undone wins over it.
 - **Traits leak.** The model fills whatever the prompt leaves open from everything else it sees.
   State every trait that matters (age, tone, speed; an accent as in **generate-voice**) first and
   outright, describe the rest in plain, neutral words, and leave out what the model doesn't need,
@@ -104,7 +106,7 @@ Every ad gets its own folder in `outputs/`. A render lands in `drafts/`; on appr
   from the script.
 - **Format** — e.g. `Static`, `UGC`, `Voiceovered-Mashup`, `Podcast`, `Animation`, `Slides`, `Motion`, `Song`, `Text-Over-B-Roll`.
   A Voiceovered Mashup is a voiceover over visuals that show closely what each line says: existing footage
-  first, and AI or motion graphics only for what it lacks or doesn't fit.
+  first, and AI or motion graphics only for what it lacks or doesn't fit. Its music is chosen in the edit, not a step of its own.
 - **Awareness** — the stage this ad targets (**ideate-personas-angles**): `Unaware`, `Problem-Aware`,
   `Solution-Aware`, `Product-Aware` or `Most-Aware`.
 - Underscores between parts, hyphens inside a part (`Disappearing-Woman`).

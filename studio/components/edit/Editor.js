@@ -5,10 +5,10 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { apiBase, editApi, fileUrl, openFile } from '../../lib/client/api.js';
 import { clock } from '../../lib/client/format.js';
-import { isTyping, useStored, useUndo } from '../../lib/client/hooks.js';
+import { isTyping, storedMap, useStored, useUndo } from '../../lib/client/hooks.js';
 import { ORIGIN, compose, cutDoc, isBed, joint, moveStretch, r3, reframe, unstack } from '../../engine/doc.js';
 import * as ops from '../../engine/ops.js';
-import { IcClock, IcCursor, IcDl, IcFilm, IcFolder, IcGear, IcPanelClose, IcPanelOpen, IcPause, IcPlay, IcQuote, IcShape, IcSound, IcType } from '../icons.js';
+import { IcClock, IcCursor, IcDl, IcFilm, IcFolder, IcGear, IcPanelClose, IcPanelOpen, IcPause, IcPlay, IcQuote, IcSound } from '../icons.js';
 import { Comments, Composer, commentNumbers } from '../workflow/parts.js';
 import { SafeZones, sheetsOf, useZones, ZoneButton } from '../Player.js';
 import Inspector, { BrandColors, Pop, Settings } from './Inspector.js';
@@ -43,6 +43,8 @@ const TABS = [
 
 // Clips copied (⌘C), kept while Studio is open, to paste in any of the brand's edits: [{ clip, track }].
 let clipboard = null;
+// Each edit's playhead, remembered in this browser, so it is where it was after a switch to another step or a reload.
+const playheads = storedMap('ad-production-kit-studio:playheads');
 
 const parse = (text) => { const doc = JSON.parse(text); unstack(doc); return doc; };
 
@@ -53,15 +55,16 @@ export default function Editor({ ws, brand, ad, edit }) {
   const engineRef = useRef(null);
   const [doc, setDoc] = useState(null); // the engine's normalized doc
   const [error, setError] = useState('');
-  const [t, setT] = useState(0);
+  const editKey = `${ws}/${brand}/${ad}`;
+  const [t, setT] = useState(() => playheads.get(editKey) || 0);
+  useEffect(() => { playheads.set(editKey, t); }, [editKey, t]);
   const [playing, setPlaying] = useState(false);
   // The frame and the side follow one mode: 'edit' picks and moves clips, with the picked one's properties beside;
   // 'comment' marks spots, with the comments beside. Picking a clip or a comment anywhere switches to its mode.
-  const [mode, setMode] = useStored('ad-production-kit-studio:editor-mode', 'comment');
+  const [stored, setMode] = useStored('ad-production-kit-studio:editor-mode', 'comment'), mode = stored === 'edit' ? 'edit' : 'comment';
   const [boxes, setBoxes] = useState([]); // where the frame on screen drew each clip (engine.boxes), bottom first
   const [waiting, setWaiting] = useState(false); // a clip's footage is still opening (its preview copy being made)
   const [draft, setDraft] = useState(null); // a spot marked on the frame for the next comment: { t, from (drag start), box }
-  const [sketch, setSketch] = useState(null); // Shape mode: the area marked for a new shape, { from, box } (fractions of the frame)
   const [focus, setFocus] = useState(null); // comment id
   const [lit, setLit] = useState(null); // the comment id under the pointer, in the list or on the timeline
   const [panel, setPanel] = useStored('ad-production-kit-studio:comments-panel', true); // the side panel shown
@@ -148,7 +151,7 @@ export default function Editor({ ws, brand, ad, edit }) {
     window.addEventListener('pointerup', onUp);
   };
   const toggleTrack = useCallback((name) => setOff((s) => { const n = new Set(s); n.has(name) ? n.delete(name) : n.add(name); return n; }), []);
-  const live = useRef({ t: 0, busy: false, pending: null, stop: null, until: null, starting: false, actx: null, c0: 0, t0: 0, raf: 0 });
+  const live = useRef({ t: playheads.get(editKey) || 0, busy: false, pending: null, stop: null, until: null, starting: false, actx: null, c0: 0, t0: 0, raf: 0 });
 
   const versions = useRef({}); // src -> mtime, so a replaced file gets a new URL
   versions.current = plan.media || {};
@@ -556,7 +559,7 @@ export default function Editor({ ws, brand, ad, edit }) {
   };
 
   // Space plays, arrows step a frame (with Shift, a second); N writes a comment, ↑ / ↓ move between comments, A approves
-  // the picked one and W watches its change. Editing: S splits at the playhead, T and R mark where a text or a shape goes, ⌫ deletes the picked clip
+  // the picked one and W watches its change. Editing: S splits at the playhead, ⌫ deletes the picked clip
   // (Shift: and its time), ⌘D duplicates the picked, ⌘C / ⌘X / ⌘V copy, cut and paste them (at the playhead), ⌘A picks every clip, [ and ] bring its start or end to the playhead, , and . nudge it a frame
   // (Shift: ten), Esc lets go of it. V and C switch
   // to editing and commenting.
@@ -572,8 +575,6 @@ export default function Editor({ ws, brand, ad, edit }) {
         return;
       }
       if (k === 's') tools.split();
-      if (k === 't') { e.preventDefault(); setMode('text'); }
-      if (k === 'r') { e.preventDefault(); setMode('shape'); }
       if ((gapRange || gapOwn) && !picked && (e.key === 'Backspace' || e.key === 'Delete')) { e.preventDefault(); closeGap(e.shiftKey || !gapRange); }
       if ((gapRange || gapOwn) && e.key === 'Escape') setGap(null);
       if (picked) {
@@ -618,7 +619,6 @@ export default function Editor({ ws, brand, ad, edit }) {
     e.currentTarget.setPointerCapture(e.pointerId);
     const [x, y] = at(e), now = live.current.t;
     if (mode === 'comment') { setFocus(null); setRange(null); setDraft({ t: now, from: [x, y], box: [x, y, 0, 0] }); return; }
-    if (mode === 'shape' || mode === 'text') { setPop(null); setSketch({ from: [x, y], box: [x, y, 0, 0] }); return; }
     // inside a clip's corners: on the same side of all four edges
     const inside = (q) => { const s = q.map(([ax, ay], i) => { const [bx, by] = q[(i + 1) % 4]; return (bx - ax) * (y - ay) - (by - ay) * (x - ax) >= 0; }); return s.every((v) => v === s[0]); };
     const c = cur && clips.find((k) => k.id === boxes.findLast(([, q]) => inside(q))?.[0]);
@@ -649,7 +649,6 @@ export default function Editor({ ws, brand, ad, edit }) {
     }
     const drag = (d) => d && { ...d, box: [Math.min(d.from[0], x1), Math.min(d.from[1], y1), Math.abs(x1 - d.from[0]), Math.abs(y1 - d.from[1])] };
     setDraft(drag);
-    setSketch(drag);
   };
   const pressed = useRef(null); // where a clip on the frame was pressed
   const onPointerUp = (e) => {
@@ -659,29 +658,7 @@ export default function Editor({ ws, brand, ad, edit }) {
     if (m?.moved) { commit(m.key, m.d, m.from); if (m.copy) setSel({ id: `${m.key === 'own' ? 'o' : 'b'}.${m.copy[0]}.${m.copy[1]}`, li: null }); }
     else if (p && mode === 'edit') setPop({ kind: 'clip', rect: stageRef.current.getBoundingClientRect(), ...p, side: 'right' }); // a click: its settings, beside the frame
     if (mode === 'comment') { openComments(); requestAnimationFrame(() => addRef.current?.focus()); } // the click itself takes focus off the field
-    if ((mode === 'text' || mode === 'shape') && sketch) { // the area to where it was let go (a quick drag can end before its last move shows)
-      const [x1, y1] = at(e), [x0, y0] = sketch.from;
-      place(mode, [Math.min(x0, x1), Math.min(y0, y1), Math.abs(x1 - x0), Math.abs(y1 - y0)]);
-    }
   };
-  // A new text or shape (mode) where the frame was clicked, or over the area dragged (a text takes its width; a click
-  // gives a shape the usual size around it), at the playhead: back to Select with it picked and its settings open,
-  // where a text is typed and a shape's kind changed.
-  const place = (kind, [bx, by, bw, bh]) => {
-    const shape = kind === 'shape', drawn = bw > 0.02 || bh > 0.02, dw = 0.6, dh = (0.2 * W) / H;
-    if (shape && !drawn) [bx, by, bw, bh] = [Math.min(Math.max(0, bx - dw / 2), 1 - dw), Math.min(Math.max(0, by - dh / 2), 1 - dh), dw, dh];
-    const wh = where(live.current.t), d = copyOf(wh.key), [ti, ci] = ops.addText(d, live.current.t + wh.shift, doc.duration + wh.shift, shape ? 'rect' : 'text');
-    const c = d.tracks[ti].clips[ci];
-    Object.assign(c, { x: Math.round((bx + bw / 2) * W), y: Math.round((by + bh / 2) * H) }, shape && { w: Math.round(bw * W), h: Math.round(bh * H) });
-    if (!shape && bw > 0.02) c.style = { ...c.style, maxWidth: Math.round(bw * W) };
-    commit(wh.key, d);
-    setSel({ id: `${wh.key === 'own' ? 'o' : 'b'}.${ti}.${ci}`, li: null });
-    setMode('edit');
-    setSketch(null);
-    const st = stageRef.current.getBoundingClientRect();
-    setPop({ kind: 'clip', rect: st, x: st.left + (bx + bw) * st.width, y: st.top + (by + bh / 2) * st.height, side: 'right' });
-  };
-
   // Esc or a click anywhere but the frame and the comments panel lets go of the marked spot.
   const drafting = !!draft;
   useEffect(() => {
@@ -827,7 +804,6 @@ export default function Editor({ ws, brand, ad, edit }) {
             <div key={n.id} className="ed__box" data-status={n.status} style={boxStyle(n.box)} />
           ))}
           {spot && <div className="ed__box ed__box--draft" style={boxStyle(spot)} />}
-          {sketch && sketch.box[2] > 0.01 && <div className="ed__box ed__box--draft" style={boxStyle(sketch.box)} />}
           {!doc && !error && <div className="ed__wait">Loading</div>}
           {doc && waiting && <div className="ed__wait">Preparing this clip's preview…</div>}
         </div>
@@ -847,9 +823,6 @@ export default function Editor({ ws, brand, ad, edit }) {
         <div className="chips ed__tools" role="toolbar" aria-label="Frame tools">
           {chip(IcCursor, 'Select: pick and move clips', 'V', () => setMode('edit'), mode === 'edit')}
           {chip(IcQuote, 'Comment: mark spots to comment on', 'C', () => { setMode('comment'); openComments(); }, mode === 'comment', pending.length || null)}
-          <i />
-          {chip(IcType, 'Text: click or drag on the frame where it goes', 'T', () => setMode('text'), mode === 'text')}
-          {chip(IcShape, 'Shape: click or drag on the frame where it goes', 'R', () => setMode('shape'), mode === 'shape')}
           {nextZone && <><i /><ZoneButton mode={zone} onClick={nextZone} className="chip" /></>}
         </div>
         </div>
@@ -903,7 +876,7 @@ export default function Editor({ ws, brand, ad, edit }) {
         <div className="ed__tl" ref={tlMount} style={tlH ? { maxHeight: tlH } : undefined}>
         <div className="ed__grip" role="separator" aria-orientation="horizontal" aria-label="Drag to resize the timeline; double-click to collapse or open it" title="Drag to resize · double-click to collapse or open" onPointerDown={resizeTl} onDoubleClick={toggleTl} />
         <div className="ed__tl-in">
-        <Timeline doc={doc} t={t} comments={pending} nums={nums} url={url} lib={lib} lit={lit} range={range} picking={mode === 'comment'} onRange={pickRange} onHover={setLit} onSeek={seek} onPick={pick} off={off} onToggle={toggleTrack} onMute={muteTrack} playing={playing} sel={tlSel} onSelect={select} onSelectMany={selectMany} onInspect={(at) => setPop({ kind: 'clip', ...at })}
+        <Timeline viewKey={editKey} doc={doc} t={t} comments={pending} nums={nums} url={url} lib={lib} lit={lit} range={range} picking={mode === 'comment'} onRange={pickRange} onHover={setLit} onSeek={seek} onPick={pick} off={off} onToggle={toggleTrack} onMute={muteTrack} playing={playing} sel={tlSel} onSelect={select} onSelectMany={selectMany} onInspect={(at) => setPop({ kind: 'clip', ...at })}
           onDrag={(c, li) => { const tg = target(c, li), d = copyOf(tg.key), len = lenOf(c); return Object.assign((mode, by, loose, stretch) => ops.limit(d, tg.ref, mode, by, len, loose, stretch), { rate: (mode, by) => ops.stretchRate(d, tg.ref, mode, by) }); }}
           onRetime={(c, li, mode, by, to, stretch) => {
             change(c, li, (d, ref) => { ops.retime(d, ref, mode, by, lenOf(c), to != null, stretch); return to == null ? undefined : ops.toTrack(d, ref, to); });

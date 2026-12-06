@@ -146,9 +146,9 @@ export const videoPreviewOpts = (px = PREVIEW_PX) => ({ cache: 'ad-production-ki
 // (`edit-video.mjs previews`), so playback never waits on them.
 export const warmPreviews = (targets) => spawn(process.execPath, [join(REPO_ROOT, 'tools', 'edit-video.mjs'), 'previews', ...targets], { detached: true, stdio: 'ignore' }).unref();
 // The command that writes a light preview copy of a video (H.264 within px wide, a keyframe every half second
-// for quick seeking, AAC sound), never upscaled: [bin, args] for run()/runAsync(), on the GPU when there is one.
+// for quick seeking, AAC sound from the first audio track: an iPhone's spatial track has no decoder), never upscaled: [bin, args] for run()/runAsync(), on the GPU when there is one.
 export function videoPreviewCmd(file, px, out) {
-  return ['ffmpeg', ['-y', '-v', 'error', ...hwDecode(), '-i', file, '-vf', `scale='min(iw,${px})':-2`, ...h264Args(24),
+  return ['ffmpeg', ['-y', '-v', 'error', ...hwDecode(), '-i', file, '-map', '0:v:0', '-map', '0:a:0?', '-vf', `scale='min(iw,${px})':-2`, ...h264Args(24),
     '-g', '15', '-c:a', 'aac', '-b:a', '128k', '-movflags', '+faststart', out]];
 }
 // Note on an ad's record (outputs/json/<id>.json, beside the upload spec) where it was uploaded: sentTo[dest] = url.
@@ -169,7 +169,7 @@ export function ffprobeJson(file) {
 // after its first frame (often ~0.5 s), so that lead is padded with silence, as the editor and audioTrack do.
 export function pcm(file, rate, highpass = 0) {
   const af = `${highpass ? `highpass=f=${highpass},` : ''}aresample=async=1:first_pts=0`;
-  const r = run('ffmpeg', ['-v', 'quiet', '-copyts', '-i', file, '-vn', '-af', af, '-ac', '1', '-ar', String(rate), '-f', 's16le', '-'], { allowFail: true, binary: true });
+  const r = run('ffmpeg', ['-v', 'quiet', '-copyts', '-i', file, '-map', '0:a:0', '-af', af, '-ac', '1', '-ar', String(rate), '-f', 's16le', '-'], { allowFail: true, binary: true });
   return r.stdout?.length ? new Int16Array(r.stdout.buffer, r.stdout.byteOffset, Math.floor(r.stdout.length / 2)) : null;
 }
 // Loudness of a file's audio in 10 ms frames (dB), or null; highpass (Hz) hears only what's above it (an s, a sh).

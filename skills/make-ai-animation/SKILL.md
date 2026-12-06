@@ -107,13 +107,18 @@ Before any frame, make a sheet for every character (the concept's Cast), setting
 storyboard's) in more than one shot. Anything in a single shot is described in that frame's prompt
 instead. Studio shows each sheet as a card with its prompt and references.
 
-1. **Hero first, alone:** the main character in the locked style (front, three-quarter, side, full
-   body, a few expressions). The user approves it as the style lock before any other sheet.
+1. **Hero first, alone:** the main character in the locked style, 16:9, two rows of four: full body
+   front, back, left side, right side; below, the same four chest-up, each with a different
+   expression. The user approves it as the style lock before any other sheet. Every character sheet
+   uses this layout.
 2. **Then the rest, in parallel**, each with the hero sheet as style reference: one per recurring
    character (varied in age, build and skin tone when the brief asks), one per recurring setting and
-   one per prop that must match. A setting sheet is its four sides as a 2×2 grid, seen from the
-   middle of the space in the same light (front, right, back, left), so no frame invents a wall it
-   hasn't seen. A prop sheet is a 2×2 grid of front, back, side and top. Crop each into one file per
+   one per prop that must match. A setting is built a side at a time: one wide shot of it first (approved), then each
+   other side (right, back, left) from the middle of the space in the same light, each with the
+   shots before it as references; then the four are tiled (not generated) into a 2×2 sheet with thin white dividers (12 px), so no frame invents a wall it
+   hasn't seen. A prop sheet is a 2×2 grid of front, back, side and top. In a drawn style the product
+   gets one too, 3:2, adding the open top and one of what's inside (a capsule), each view drawn from a
+   real photo of it (the flat label art, a frame of the open jar, a close-up of the contents). Crop each into one file per
    panel (`sheets/<name>-front.png`, …) and pass the ones a shot uses (**write-prompt**).
 3. **Props that stand for an idea carry their word** when a word reads faster than a symbol (jars
    labeled FOCUS, ENERGY, SLEEP, spelled exactly as given). Otherwise no text on sheets.

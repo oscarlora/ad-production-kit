@@ -1,5 +1,5 @@
-// providers.mjs — the locked model list, sunra.ai (the generation provider) with the optional Vercel
-// AI Gateway fallback, per-workspace keys, reference hosting and saving results, shared by
+// providers.mjs — the locked model list, sunra.ai (the generation provider) with the optional fal.ai
+// and Vercel AI Gateway fallbacks, per-workspace keys, reference hosting and saving results, shared by
 // generate-*.mjs.
 //
 // Submit once: when a provider returns a task id, poll it to the end (a second submission is a second
@@ -12,17 +12,33 @@ import { brandDirFrom, extForMime, inferBrand, inferWorkspace, loadEnv, mimeOf, 
 import { fetchMissing, r2FromEnv } from './r2.mjs';
 
 // The only models tools accept by name. sunra = its sunra.ai id (tools add /<operation>; doc = its page,
-// with the request shapes and limits each tool follows); gateway = its AI Gateway id, set only where
-// that catalog carries it (and only there does it run); fallback = the model to switch to when this
-// one can't do the job (only the user switches).
+// with the request shapes and limits each tool follows); fal = its fal.ai endpoint per sunra operation
+// (schemas: https://fal.ai/models/<endpoint>/api); gateway = its AI Gateway id. fal and gateway are set
+// only where that catalog carries the same model (and only there does it run); fallback = the model to
+// switch to when this one can't do the job (only the user switches).
 const model = (kind, sunra, more = {}) => ({ kind, sunra, ...more, doc: `https://sunra.ai/models/${sunra}` });
+const falAt = (base, ops) => Object.fromEntries(Object.entries(ops).map(([op, path]) => [op, path ? `${base}/${path}` : base]));
+const VIDEO_OPS = { 'text-to-video': 'text-to-video', 'image-to-video': 'image-to-video', 'reference-to-video': 'reference-to-video' };
 export const MODELS = {
-  'gpt-image-2.6':         model('image', 'openai/gpt-image-2.6-flare', { gateway: 'openai/gpt-image-2.6-flare', fallback: 'nano-banana-2.1' }),
-  'nano-banana-2.1':       model('image', 'google/gemini-nano-banana-2.1', { gateway: 'google/gemini-nano-banana-2.1' }),
-  'seedance-2.5':          model('video', 'bytedance/seedance-2.5', { gateway: 'bytedance/seedance-2.5' }),
-  'gemini-omni-1.2-flash': model('video', 'google/gemini-omni-1.2-flash', { fallback: 'seedance-2.5' }),
-  'minimax-h3-max':        model('video', 'minimax/minimax-h3-max', { fallback: 'seedance-2.5' }),
-  'gemini-3.8-flash-tts':  model('speech', 'google/gemini-3.8-flash-tts', { gateway: 'google/gemini-3.8-flash-tts' }),
+  'gpt-image-2.6': model('image', 'openai/gpt-image-2.6-flare', {
+    fal: falAt('openai/gpt-image-2.6/flare', { 'text-to-image': 'text-to-image', 'image-editing': 'edit' }),
+    gateway: 'openai/gpt-image-2.6-flare', fallback: 'nano-banana-2.1',
+  }),
+  'nano-banana-2.1': model('image', 'google/gemini-nano-banana-2.1', {
+    fal: falAt('google/nano-banana-2.1', { 'text-to-image': '', 'image-editing': 'edit' }), gateway: 'google/gemini-nano-banana-2.1',
+  }),
+  // fal's is the US-hosted build of the same model.
+  'seedance-2.5': model('video', 'bytedance/seedance-2.5', {
+    fal: falAt('bytedance/seedance-2.5/us', { ...VIDEO_OPS, 'draft-to-video': 'draft/complete' }), gateway: 'bytedance/seedance-2.5',
+  }),
+  'gemini-omni-1.2-flash': model('video', 'google/gemini-omni-1.2-flash', {
+    fal: falAt('google/gemini-omni-flash/v1.2', { ...VIDEO_OPS, 'video-to-video': 'edit' }), fallback: 'seedance-2.5',
+  }),
+  'minimax-h3-max': model('video', 'minimax/minimax-h3-max', { fal: falAt('minimax/h3-max', VIDEO_OPS), fallback: 'seedance-2.5' }),
+  'heygen-video-1': model('video', 'heygen/heygen-video-1', { fallback: 'seedance-2.5' }),
+  'gemini-3.8-flash-tts': model('speech', 'google/gemini-3.8-flash-tts', {
+    fal: falAt('google/gemini-3.8-flash-tts', { 'text-to-speech': '', 'text-to-dialogue': '' }), gateway: 'google/gemini-3.8-flash-tts',
+  }),
 };
 
 const modelNames = (kind) => Object.keys(MODELS).filter((m) => MODELS[m].kind === kind);
@@ -50,8 +66,8 @@ const firstLine = (m) => String(m || '').replace(/\x1b\[[0-9;]*m/g, '').split('\
 export const errorText = (e) => (e?.quiet || /^Gateway/.test(e?.name || '') ? `${e.name && e.name !== 'Error' ? e.name + ': ' : ''}${e.message}` : e?.stack || String(e));
 
 // In fallback order.
-const PROVIDER_KEY = { sunra: 'SUNRA_API_KEY', gateway: 'AI_GATEWAY_API_KEY' };
-const PROVIDER_NAME = { sunra: 'sunra', gateway: 'the AI Gateway' };
+const PROVIDER_KEY = { sunra: 'SUNRA_API_KEY', fal: 'FAL_KEY', gateway: 'AI_GATEWAY_API_KEY' };
+const PROVIDER_NAME = { sunra: 'sunra', fal: 'fal.ai', gateway: 'the AI Gateway' };
 
 // Only the inferred workspace's <WS>_* keys are used (no shared fallback). Sets the unprefixed names
 // the clients read; returns { W, keys } (key presence).
@@ -65,8 +81,8 @@ export function workspaceKeys(paths, from = '--out') {
 }
 
 // --num and --timeout, as every generate-*.mjs reads them; runHelp is their --help lines, with
-// --unlisted-model (unless unlisted is false) and --provider, plus a line of the fallbacks' limits
-// (providers); envHelp the key line.
+// --unlisted-model (unless unlisted is false) and --provider, plus the lines of the fallbacks' limits
+// (providers: a line or a list of them); envHelp the key line.
 export const runOpts = (args, timeout) => ({ num: Math.max(1, parseInt(args.num || '1', 10)), timeout: parseInt(args.timeout || String(timeout), 10) });
 export const runHelp = (timeout, { num = 'Variations (default 1)', providers = '', unlisted = true } = {}) => [
   `  --num <n>                ${num}`,
@@ -75,16 +91,17 @@ export const runHelp = (timeout, { num = 'Variations (default 1)', providers = '
     "  --unlisted-model <id>    A sunra model id outside the list, sent as-is with --model's request shape",
     "                           and no checks. Only with the user's yes",
   ] : []),
-  '  --provider <p>           sunra | gateway: force one. By default sunra; a request it rejects before',
-  '                           generating goes on to the AI Gateway (<WS>_AI_GATEWAY_API_KEY)',
-  ...(providers ? [`                           ${providers}`] : []),
+  '  --provider <p>           sunra | fal | gateway: force one. By default sunra; a request it rejects',
+  '                           before generating goes on to fal.ai (<WS>_FAL_KEY), then the AI Gateway',
+  '                           (<WS>_AI_GATEWAY_API_KEY), each only where it carries the model',
+  ...[providers].flat().filter(Boolean).map((line) => `                           ${line}`),
 ].join('\n');
-export const envHelp = (from = '--out') => `Env: <WORKSPACE>_SUNRA_API_KEY; the workspace comes from ${from}.`;
+export const envHelp = (from = '--out') => `Env: <WORKSPACE>_SUNRA_API_KEY (fallbacks: _FAL_KEY, _AI_GATEWAY_API_KEY); the workspace comes from ${from}.`;
 
-// sunra, then the AI Gateway when it carries the model and the workspace has its key; the Gateway runs
-// only on sunra's pre-submit rejection. `blocker` = why sunra can't take this request (checked locally,
-// so nothing is uploaded); the runners throw blocked(why). --provider forces one. Returns
-// { results, provider }.
+// sunra, then fal, then the AI Gateway, each when it carries the model and the workspace has its key; a
+// fallback runs only when the one before it rejects the request before generating. `blocker` = why
+// sunra can't take this request (checked locally, so nothing is uploaded); the runners throw
+// blocked(why). --provider forces one. Returns { results, provider }.
 export async function runProviders({ entry, provider = 'auto', ws, blocker, ...run }) {
   const p = String(provider).toLowerCase();
   const names = Object.keys(PROVIDER_KEY);
@@ -171,6 +188,10 @@ export async function presignRef(refPath, contextPath) {
   return url;
 }
 
+// One job on provider q (sunra | fal): <entry.sunra>/<op>, or entry.fal[op].
+export const queueJob = (q, entry, op, input, timeoutSec, opts) =>
+  (q === 'fal' ? falJob(entry.fal[op], input, timeoutSec, opts) : sunraJob(`${entry.sunra}/${op}`, input, timeoutSec, opts));
+
 // One at a time, so the hosted URLs keep the refs' order.
 export async function uploadAll(refs, upload = sunraUpload) {
   const urls = [];
@@ -200,18 +221,21 @@ export async function sunra(path, { body, ...opts } = {}) {
   return json;
 }
 
-// https://docs.sunra.ai/platform/file-upload.md: the same content type on both calls; only the
-// file name's extension is kept.
-export async function sunraUpload(refPath) {
+// A local file hosted at a public URL: initiate returns where to PUT it, with the same content type
+// (sunra: https://docs.sunra.ai/platform/file-upload.md, keeping only the name's extension; fal: as
+// @fal-ai/client's storage does it).
+async function hostFile(refPath, initiate) {
   const abs = await localRef(refPath);
   if (!abs) return refPath;
   const type = mimeOf(abs);
-  const { upload_url, file_url } = await sunra('/storage/upload/initiate', { body: { file_name: `ref${extname(abs).toLowerCase()}`, content_type: type } });
+  const { upload_url, file_url } = await initiate({ file_name: `ref${extname(abs).toLowerCase()}`, content_type: type });
   const put = await fetch(upload_url, { method: 'PUT', headers: { 'Content-Type': type }, body: await readFile(abs) });
   if (!put.ok) throw new Error(`upload failed for ${refPath}: HTTP ${put.status}`);
   console.error(`uploaded  ${basename(abs)} -> ${file_url}`);
   return file_url;
 }
+export const sunraUpload = (refPath) => hostFile(refPath, (body) => sunra('/storage/upload/initiate', { body }));
+export const falUpload = (refPath) => hostFile(refPath, (body) => fal('https://rest.fal.ai/storage/upload/initiate?storage_type=fal-cdn-v3', { body }));
 
 // One prediction on <model>/<operation>, polled to the end; returns the model's output object (its
 // schema: the model's API tab on sunra.ai). A bad key stops here; another 4xx on submit, or a failed
@@ -251,6 +275,59 @@ export async function sunraJob(path, input, timeoutSec, { pollMs = 5000 } = {}) 
   }
 }
 
+// ---------- fal.ai ----------
+// The queue API (https://fal.ai/docs/documentation/model-apis/inference/queue.md). Only successful
+// outputs are billed. Inputs are checked on the runner, so a bad one comes back as the result's 422.
+// x-app-fal-disable-fallback keeps fal from swapping in another model.
+async function fal(url, { body, ...opts } = {}) {
+  const res = await fetch(url, {
+    ...opts, ...(body ? { method: 'POST', body: JSON.stringify(body) } : {}),
+    headers: { Authorization: `Key ${process.env.FAL_KEY}`, 'Content-Type': 'application/json', ...opts.headers },
+  });
+  const json = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    const d = json.detail;
+    const why = typeof d === 'string' ? d : Array.isArray(d) ? d.map((x) => `${(x.loc || []).slice(1).join('.')}: ${x.msg}`).join('; ') : json.error?.message || JSON.stringify(json);
+    throw Object.assign(userError(`fal ${new URL(url).pathname} -> HTTP ${res.status}: ${why}`), { status: res.status, json });
+  }
+  return json;
+}
+
+// One request on a fal endpoint, polled to the end; returns the model's output. A bad key or a locked
+// account (403) stops here; another 4xx on submit, or the model's 422 on the input (not a
+// content-policy refusal), counts as pre-submit.
+export async function falJob(endpoint, input, timeoutSec, { pollMs = 5000 } = {}) {
+  const req = await retryTransient(async () => {
+    try { return await fal(`https://queue.fal.run/${endpoint}`, { body: input, headers: { 'x-app-fal-disable-fallback': 'true' } }); }
+    catch (e) {
+      if (e.status >= 400 && e.status < 500 && e.status !== 429) Object.assign(e.status === 401 || e.status === 403 ? e : preSubmit(e), { fatal: true });
+      throw e;
+    }
+  });
+  const id = req.request_id;
+  if (!id) throw new Error(`fal ${endpoint} returned no request_id`);
+  console.error(`task      ${endpoint} -> ${id}`);
+  const deadline = Date.now() + timeoutSec * 1000;
+  for (;;) {
+    // A status or result call that fails on the network (or a status call on the server) is retried: the request keeps running.
+    const s = await fal(req.status_url).catch((e) => {
+      if (e.status && e.status < 500 && e.status !== 429) throw e;
+      console.error(`  ${id} status check failed (${firstLine(e.message)}) — retrying`);
+      return {};
+    });
+    if (s.status === 'COMPLETED') {
+      const out = await fal(req.response_url).catch((e) => {
+        if (!e.status) { console.error(`  ${id} result fetch failed (${firstLine(e.message)}) — retrying`); return null; }
+        throw e.status === 422 && !/content_policy/.test(JSON.stringify(e.json)) ? preSubmit(e) : e;
+      });
+      if (out) { console.error(`done      ${id}`); return out; }
+    }
+    if (Date.now() > deadline) throw new Error(`fal ${id} timed out after ${timeoutSec}s (status=${s.status}); it may still finish and bill — check https://fal.ai/dashboard/requests before resubmitting`);
+    console.error(`  ${id} ${s.status || 'pending'}${s.queue_position ? ` (queue ${s.queue_position})` : ''}`);
+    await sleep(pollMs);
+  }
+}
+
 // n calls of fn at once (one per variation), flattened: a task may return a list.
 export const times = async (n, fn) => (await Promise.all(Array.from({ length: n }, fn))).flat();
 
@@ -278,7 +355,7 @@ export async function downloadTo(url, outPath, { fallbackExt, transform = (b) =>
   return writeAs(outPath, ext || fallbackExt, transform(bytes));
 }
 
-// Results are URLs (sunra) or { bytes, mediaType | ext } (Gateway). Prints "Saved: <path>" per file.
+// Results are URLs (sunra, fal) or { bytes, mediaType | ext } (Gateway). Prints "Saved: <path>" per file.
 export async function saveResults(results, out, { fallbackExt, transform = (b) => b } = {}) {
   const saved = [];
   for (const [i, r] of results.entries()) {

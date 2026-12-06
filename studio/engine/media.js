@@ -169,6 +169,7 @@ export async function loadFonts(doc, url) {
   if (typeof document === 'undefined') return;
   const fams = new Map(); // family -> weights
   const add = (st) => { if (st?.font) fams.set(st.font, new Set([...(fams.get(st.font) || []), st.weight || 400])); };
+  for (const fam of Object.keys(doc.fonts || {})) add({ font: fam }); // fx layers draw with these too
   for (const tr of doc.tracks) for (const c of tr.clips) { add(c.style); add(c.active && { font: c.style?.font, ...c.active }); }
   await Promise.all([...fams].map(async ([fam, weights]) => {
     const file = doc.fonts?.[fam];

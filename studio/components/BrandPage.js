@@ -15,7 +15,7 @@ const TAB_ICONS = { board: IcAds, media: IcImage, swipe: IcSwipe, workflow: IcFl
 export const tabOr = (t) => (Object.hasOwn(TABS, t || '') ? t : 'board');
 
 // Ad statuses in workflow order (stored values: tools/record-ad.mjs) and their labels.
-const STATUSES = { 'in-progress': 'In Progress', 'pending-review': 'Pending Review', approved: 'Approved' };
+const STATUSES = { 'in-progress': 'In Progress', 'pending-review': 'Pending Review', approved: 'Approved', cancelled: 'Cancelled' };
 export const statusOf = (rec) => rec?.status || 'in-progress';
 export const statusLabel = (s) => STATUSES[s] || words(s);
 

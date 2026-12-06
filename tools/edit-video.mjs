@@ -43,7 +43,7 @@ const HELP = `edit-video.mjs — an ad's edit document (outputs/<ad>/edit.json)
                                                   Studio: drag a talking clip along its track
   unstack  <edit.json>                            clips that overlap another on their track move to a copy of it just
                                                   above ("Text 2"): a track plays one clip at a time
-  recut    <edit.json> --lines a-b,a-b,… --out <edit.json> [--hook "TEXT\\n{ACCENT}"]
+  recut    <edit.json> --lines a-b,a-b,… --out <edit.json> [--hook "TEXT\\n{ACCENT}"] [--force: replace an existing --out]
                                                   a new edit from stretches of this one (source timeline s), in that
                                                   order: clips, captions, overlays and keyframes carry over as the
                                                   source showed them, a music bed runs
@@ -139,7 +139,8 @@ Document (times are seconds on the timeline clock; any number marked * also take
     synthetic room's echo after the volume); \`voice-match\` writes them
     image  src, fit, grade
     text   text ("line\\nwith {accent} words and {any color|#FF3B30}"), style,
-           reveal: true | { each (0.07), dur (0.35), delay (0.1) } (the words pop in one by one)
+           reveal: true | { each (0.07), dur (0.35), delay (0.1) } (the words pop in one by one),
+           or { letters: true, each (0.04), delay (0) } (typed a letter at a time, its background growing with it)
     captions  lines: [{ text, at, end, words: [[word, start, end, color?], …] }], style,
            active: { color, scale, ease, dur } (the spoken word), upcoming: { color, opacity } (0 = reveal word by word)
     rect   color*, radius*
@@ -196,7 +197,10 @@ function blackGaps(doc) {
   return gaps.filter(([a, b]) => b - a > 0.001);
 }
 
-// Sound effects (clips under 3 s on a sound-only track) with no move (a picture keyframe), cut, or text, box or
+// A speaker's track, by name (a voiceover's short lines aren't sound effects).
+const isVoice = (tr) => /voice|dialog|\bvo\b/i.test(tr.name || '');
+
+// Sound effects (clips under 3 s on a sound-only track other than a speaker's) with no move (a picture keyframe), cut, or text, box or
 // image coming in from 0.15 s before to 0.6 s after them: left behind when what they marked moved or went.
 function orphanSfx(doc) {
   const marks = [];
@@ -207,7 +211,7 @@ function orphanSfx(doc) {
       for (const v of [...MOVES.map((k) => c[k]), ...Object.values(c.grade || {})]) if (keyed(v)) marks.push(...v.map(([t]) => t));
     }
   }
-  return (doc.tracks || []).filter((tr) => tr.clips?.length && tr.clips.every((c) => c.src && typeOf(c.src) === 'audio'))
+  return (doc.tracks || []).filter((tr) => !isVoice(tr) && tr.clips?.length && tr.clips.every((c) => c.src && typeOf(c.src) === 'audio'))
     .flatMap((tr) => tr.clips.filter((c) => (endOf(c) ?? Infinity) - (c.at ?? 0) < 3 && !marks.some((t) => t >= (c.at ?? 0) - 0.15 && t <= (c.at ?? 0) + 0.6)));
 }
 
@@ -263,7 +267,7 @@ function cutsIntoSpeech(doc, dir) {
     if (tr.mute) continue;
     for (const c of tr.clips || []) {
       if (!c.src || c.mute || (c.rate ?? 1) < 0.1) continue;
-      if (!(typeOf(c.src) === 'video' || (typeOf(c.src) === 'audio' && /voice|dialog|\bvo\b/i.test(tr.name || '')))) continue; // not music or effects
+      if (!(typeOf(c.src) === 'video' || (typeOf(c.src) === 'audio' && isVoice(tr)))) continue; // not music or effects
       const e = levels(resolve(dir, c.src));
       if (!e.length) continue;
       const sorted = [...e].sort((x, y) => x - y), thr = gate(sorted, 24), soft = gate(sorted, 30), f = (s) => Math.round(s * 100);
@@ -450,7 +454,7 @@ function wordsOf(dir, file) {
 function tightenCmd(p) {
   const doc = readDoc(p, true), dir = dirname(p), gap = +(args.gap ?? 0.15), keep = +(args.keep ?? 0.08), LEAD = 0.03, TAIL = 0.05;
   const names = String(args.track || '').split(',').filter(Boolean);
-  const tracks = (doc.tracks || []).filter((tr) => (names.length ? names.includes(tr.name) : /voice|dialog|\bvo\b/i.test(tr.name || '')));
+  const tracks = (doc.tracks || []).filter((tr) => (names.length ? names.includes(tr.name) : isVoice(tr)));
   if (!tracks.length) die('no speaker track: name it with --track (e.g. --track Voice)');
   const detect = args.detect ? resolve(args.detect) : null;
   const cuts = [];
@@ -530,6 +534,7 @@ function recutCmd(p) {
   const spans = String(args.lines || '').split(',').map((s) => s.split('-').map(Number));
   if (!args.out || spans.some(([a, b]) => !(b > a))) die('--lines a-b,a-b,… (seconds on the source timeline) and --out <edit.json> are required');
   const src = readDoc(p), out = resolve(args.out), clipsOf = (d) => d.tracks.flatMap((tr) => tr.clips || []);
+  if (existsSync(out) && !args.force) die(`${args.out} exists and may hold the user's Studio edits: change it in place, or pass --force to replace it`);
   fillEnds(src, dirname(p));
   const doc = rearrange(src, spans), first = r3(spans[0][1] - spans[0][0]);
   if (args.hook) {
@@ -863,12 +868,18 @@ function captionsCmd(p) {
       if (name.every((n, k) => bare(ws[i + k].word) === bare(n))) name.forEach((n, k) => { ws[i + k].word = ws[i + k].word.replace(/[\p{L}\p{N}][\p{L}\p{N}'’]*/u, n); });
     }
   }
+  // Phrases end at a line break, punctuation or a pause; a phrase over --max splits into even lines,
+  // so none is left with a lone word ("…sleep through the" | "night").
   const groups = [];
   let g = [];
   ws.forEach((w, i) => {
     g.push(w);
     const next = ws[i + 1];
-    if (!next || w.brk || g.length >= max || /[,.!?;:]$/.test(w.word) || next.start - w.end > 0.5) { groups.push(g); g = []; }
+    if (!next || w.brk || /[,.!?;:]$/.test(w.word) || next.start - w.end > 0.5) {
+      const k = Math.ceil(g.length / max);
+      for (let j = 0; j < k; j++) groups.push(g.slice(Math.round((j * g.length) / k), Math.round(((j + 1) * g.length) / k)));
+      g = [];
+    }
   });
   const clean = (s) => s.replace(/[,.;:]+$/, '');
   const lines = groups.map((grp, i) => {

@@ -1,5 +1,6 @@
 #!/usr/bin/env node
-// generate-image.mjs — generate image ads on sunra.ai (models: tools/lib/providers.mjs MODELS).
+// generate-image.mjs — generate image ads on sunra.ai, or fal.ai / the AI Gateway as fallbacks (models:
+// tools/lib/providers.mjs MODELS).
 // Saved files are stripped of metadata (C2PA, EXIF, XMP) and get a gen/<stem>.gen.json sidecar.
 
 import { readFile, writeFile } from 'node:fs/promises';
@@ -9,8 +10,8 @@ import { tmpdir } from 'node:os';
 import { cleanImage } from './lib/clean-image.mjs';
 import { die, imageFitCmd, parseArgs, runAsync, usage } from './lib/catalog.mjs';
 import {
-  envHelp, errorText, gatewayClient, logGatewayWarnings, pickModel, runHelp, runOpts, runProviders, saveResults,
-  sunraJob, times, uploadAll, userError, workspaceKeys, writeSidecars,
+  envHelp, errorText, falUpload, gatewayClient, logGatewayWarnings, pickModel, queueJob, runHelp, runOpts, runProviders, saveResults,
+  sunraUpload, times, uploadAll, userError, workspaceKeys, writeSidecars,
 } from './lib/providers.mjs';
 
 const HELP = `generate-image.mjs — image ad generator (sunra.ai)
@@ -37,7 +38,7 @@ Optional:
   --resolution <res>       1K (default) | 2K | 4K
   --background <b>         gpt-image-2.6 at 1K: auto (default) | opaque | transparent
   --format <ext>           png (default), and on gpt-image-2.6 also jpg | webp
-${runHelp(300)}
+${runHelp(300, { providers: 'fal.ai carries both models' })}
 
 ${envHelp('the --out/--record path')}`;
 
@@ -64,18 +65,21 @@ function checkRefs(shape, refs) {
   return refs.slice(0, max);
 }
 
-// GPT Image takes a pixel size; Nano Banana its aspect and tier.
-async function viaSunra({ entry, gpt, prompt, refs, aspect, resolution, background, format, num, timeout }) {
-  const images = await uploadAll(refs);
-  const input = { prompt, ...(images.length ? { images } : {}) };
+// On sunra or fal (q). GPT Image takes a pixel size; Nano Banana its aspect and tier.
+async function viaQueue(q, { entry, gpt, prompt, refs, aspect, resolution, background, format, num, timeout }) {
+  const fal = q === 'fal';
+  const images = await uploadAll(refs, fal ? falUpload : sunraUpload);
+  const input = { prompt, ...(images.length ? { [fal ? 'image_urls' : 'images']: images } : {}) };
   if (!gpt) Object.assign(input, { aspect_ratio: aspect, resolution });
   else {
-    if (aspect !== 'auto') [input.width, input.height] = sizeForTier(aspect, resolution).split('x').map(Number);
+    const [width, height] = aspect === 'auto' ? [] : sizeForTier(aspect, resolution).split('x').map(Number);
+    if (fal) input.image_size = width ? { width, height } : 'auto';
+    else if (width) Object.assign(input, { width, height });
     input.output_format = format === 'jpg' ? 'jpeg' : format;
     if (background) input.background = background;
   }
-  const path = `${entry.sunra}/${images.length ? 'image-editing' : 'text-to-image'}`;
-  return times(num, async () => (await sunraJob(path, input, timeout, { pollMs: 2000 })).images.map((im) => im.url));
+  const op = images.length ? 'image-editing' : 'text-to-image';
+  return times(num, async () => (await queueJob(q, entry, op, input, timeout, { pollMs: 2000 })).images.map((im) => im.url));
 }
 
 // Long edge from the tier, short edge from the aspect, both multiples of 16 (GPT Image needs it).
@@ -175,7 +179,7 @@ async function main() {
   const refs = checkRefs(shape, refsIn);
 
   const opts = { entry, gpt, prompt, refs, aspect, resolution, background, format, num, timeout };
-  const ran = await runProviders({ entry, provider: args.provider, ws: W, sunra: () => viaSunra(opts), gateway: () => viaGateway(opts) });
+  const ran = await runProviders({ entry, provider: args.provider, ws: W, sunra: () => viaQueue('sunra', opts), fal: () => viaQueue('fal', opts), gateway: () => viaGateway(opts) });
   const saved = await saveResults(ran.results, out, { fallbackExt: format, transform: cleanImage });
   await writeSidecars(saved, {
     tool: 'generate-image', model: entry.name, provider: ran.provider, prompt,

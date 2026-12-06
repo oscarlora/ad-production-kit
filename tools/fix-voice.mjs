@@ -86,7 +86,7 @@ async function isolate() {
   await Promise.all(Array.from({ length: 4 }, async () => {
     for (let f; (f = queue.shift());) {
       const n = nameOf(f), raw = join(out, 'raw', `${n}.wav`), iso = join(out, 'isolated', `${n}.wav`);
-      ff(['-i', f, '-vn', '-ac', '1', '-ar', String(SR), raw]);
+      ff(['-i', f, '-map', '0:a:0', '-ac', '1', '-ar', String(SR), raw]);
       // ElevenLabs refuses audio under 4.6 s: send a silence-padded copy, then trim back to the clip's length.
       const mp3 = join(out, 'isolated', `${n}.mp3`), sent = join(out, 'isolated', `${n}.pad.wav`);
       ff(['-i', raw, '-af', 'apad=whole_dur=5', sent]);
@@ -110,11 +110,15 @@ const VENV = join(TOOLS, '.venv-enhance');
 const vpy = () => join(VENV, process.platform === 'win32' ? 'Scripts/python.exe' : 'bin/python');
 function installEnhance() {
   if (existsSync(join(VENV, '.ok'))) return vpy();
-  const py = ['python3.11', 'python3.10', 'py', 'python3', 'python'].find((p) => spawnSync(p, [...(p === 'py' ? ['-3.11'] : []), '--version']).status === 0)
-    || die('Python 3.10 or 3.11 is needed for enhance');
+  // A plain python3 is often too old (macOS ships 3.9): only 3.10/3.11 qualify, else uv fetches 3.11.
+  const ok = (p) => /Python 3\.1[01]\./.test(String(spawnSync(p, [...(p === 'py' ? ['-3.11'] : []), '--version']).stdout));
+  const py = ['python3.11', 'python3.10', 'py', 'python3', 'python'].find(ok);
+  const uv = !py && spawnSync('uv', ['--version']).status === 0;
+  if (!py && !uv) die('Python 3.10 or 3.11 is needed for enhance (or uv, which installs it)');
   const sh = (c, a) => { const r = spawnSync(c, a, { stdio: 'inherit' }); if (r.status !== 0) die(`${c} ${a.join(' ')} failed`); };
   console.log(`creating ${VENV} (one time)`);
-  sh(py, [...(py === 'py' ? ['-3.11'] : []), '-m', 'venv', VENV]);
+  if (py) sh(py, [...(py === 'py' ? ['-3.11'] : []), '-m', 'venv', VENV]);
+  else sh('uv', ['venv', '--seed', '--python', '3.11', VENV]);
   const pip = (a) => sh(vpy(), ['-m', 'pip', 'install', '-q', ...a]);
   pip(['torch', 'torchaudio', 'soundfile', 'huggingface_hub', 'scipy', 'librosa', 'omegaconf', 'tqdm', 'rich', 'resampy', 'tabulate', 'celluloid', 'matplotlib', 'pandas', 'ptflops']);
   pip(['--no-deps', 'resemble-enhance']);
@@ -132,7 +136,7 @@ async function enhance() {
   mkdirSync(join(out, 'raw'), { recursive: true });
   for (const f of rest) {
     const n = nameOf(f), raw = join(out, 'raw', `${n}.wav`), enh = join(out, 'raw', `${n}.enhanced.wav`), t0 = Date.now();
-    ff(['-i', f, '-vn', '-ac', '1', '-ar', '44100', raw]);
+    ff(['-i', f, '-map', '0:a:0', '-ac', '1', '-ar', '44100', raw]);
     const r = spawnSync(py, [helper, raw, enh, String(args.nfe || 32), join(VENV, 'model')], { stdio: 'inherit' });
     if (r.status !== 0) die(`enhance failed on ${f}`);
     const wav = join(out, `${n}.wav`);

@@ -1,12 +1,12 @@
 // Serves a brand file by brand-relative path (?p=…); paths outside the brand dir and the shared library 403.
-// A brand file missing here (light sync, sync-brand --free) redirects to a presigned R2 URL when the workspace has a
-// bucket (a text file is passed through instead); a video asked with &w, &tempo or &sound plays from its preview copy instead, here or fetched from the bucket.
-// &w=<px> serves an image fit within px instead, or a light preview copy of a video that wide (for Studio's
+// A brand file missing here (light sync, sync-brand --free) comes back from the workspace's bucket into place; a video
+// redirects to a presigned R2 URL instead; a video asked with &w, &tempo or &sound plays from its preview copy instead, here or fetched from the bucket.
+// &w=<px> serves an image fit within px instead, a sound as FLAC, or a light preview copy of a video that wide (for Studio's
 // editor; exports read the original): made once per file version; a video's in a .previews folder beside it, which syncs.
 // &tempo=<rate> serves its sound at that speed, pitch kept, and &sound=1 its sound alone (tools/lib/stretch.mjs, as the
 // export does). &dl=1 sends it as a download.
-import { existsSync, writeFileSync } from 'node:fs';
-import { basename, relative, resolve, sep } from 'node:path';
+import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import { basename, dirname, relative, resolve, sep } from 'node:path';
 import { within } from '../../../../../lib/server/brands.js';
 import { sharedLibraryDir } from '../../../../../lib/server/root.js';
 import { catalogLib, hdrLib, r2For, stretchLib } from '../../../../../lib/server/tools.js';
@@ -21,7 +21,6 @@ const once = (key, fn) => {
 };
 let videoQueue = Promise.resolve();
 const queued = (fn) => (videoQueue = videoQueue.catch(() => {}).then(fn));
-const TEXT = { json: 'application/json', md: 'text/markdown; charset=utf-8', txt: 'text/plain; charset=utf-8', csv: 'text/csv; charset=utf-8' };
 const pxOf = (w) => Math.min(2048, Math.max(64, Math.round(w)));
 
 // The fitted copy's path, or the original when it isn't an image or video or can't be resized.
@@ -29,6 +28,7 @@ async function fitted(abs, w) {
   const { typeOf, imageFitCmd, videoPreviewCmd, videoPreviewOpts, runAsync, cachedFile } = await catalogLib();
   const { sdrSource } = await hdrLib();
   const type = typeOf(abs), px = pxOf(w);
+  if (type === 'audio') return (await stretchLib()).stretched(abs, 1); // as FLAC: an iPhone's lossless ALAC doesn't play in the browser
   if (type !== 'image' && type !== 'video') return abs;
   try {
     return await once(`${abs}|${px}`, () => (type === 'image'
@@ -69,13 +69,16 @@ export const GET = brandRoute(async (req, ctx) => {
       if (!r2) return jsonRes({ error: 'not found' }, 404);
       const key = `${ctx.brand}/${relative(ctx.dir, abs).split(sep).join('/')}`;
       const { typeOf, PREVIEW_PX } = await catalogLib();
-      const copy = (w || rate) && typeOf(abs) === 'video' && await remotePreview(r2, key, abs, w || PREVIEW_PX);
-      if (copy) return fileResponse(req, rate ? await stretched(copy, rate) : copy);
-      if (TEXT[abs.split('.').pop().toLowerCase()]) { // read by the page, which can't follow a redirect to the bucket (CORS): passed through
-        const buf = await r2.get(key);
-        return buf ? new Response(buf, { headers: { 'content-type': TEXT[abs.split('.').pop().toLowerCase()], 'cache-control': 'no-store' } }) : jsonRes({ error: 'not found' }, 404);
+      if (typeOf(abs) === 'video') {
+        const copy = (w || rate) && await remotePreview(r2, key, abs, w || PREVIEW_PX);
+        if (copy) return fileResponse(req, rate ? await stretched(copy, rate) : copy);
+        return Response.redirect(r2.presignGet(key, 3600), 302);
       }
-      return Response.redirect(r2.presignGet(key, 3600), 302);
+      // Anything else the page reads with fetch (sounds, images, text) can't follow a redirect to the bucket (CORS):
+      // it comes back into place once, then is served from here.
+      const buf = await once(key, () => r2.get(key));
+      if (!buf) return jsonRes({ error: 'not found' }, 404);
+      if (!existsSync(abs)) { mkdirSync(dirname(abs), { recursive: true }); writeFileSync(abs, buf); }
     }
     const { sdrSource } = await hdrLib();
     if (!rate && !w && !q.has('dl')) abs = await sdrSource(abs); // an HDR video's SDR copy, as the export decodes (tools/lib/hdr.mjs)

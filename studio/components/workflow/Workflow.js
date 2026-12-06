@@ -1,21 +1,21 @@
 'use client';
 // The Workflow page: the ad list with current steps (no `ad`), or one ad's step bar and artifacts.
 import Link from 'next/link';
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { brandUrl, editApi, fileUrl, workflowUrl } from '../../lib/client/api.js';
 import { renderName, words } from '../../lib/client/format.js';
-import { useBrandData, useColumns, useCopied } from '../../lib/client/hooks.js';
+import { storedMap, useBrandData, useColumns, useCopied, useStored } from '../../lib/client/hooks.js';
 import { masonry } from '../../lib/client/masonry.js';
 import { BarSelect, Bars, byId, formatOptions, LoadError, Param, SORTS, statusOf, statusOptions } from '../BrandPage.js';
 import Editor from '../edit/Editor.js';
-import { IcCheck, IcCopy, IcFilm, IcLeft, IcQuote, IcSound, IcSpark, IcStatus, IcTrash } from '../icons.js';
+import { IcCheck, IcClock, IcCopy, IcEye, IcFilm, IcLeft, IcQuote, IcSound, IcSpark, IcStatus, IcTrash } from '../icons.js';
 import Player from '../Player.js';
 import ViewerShell from '../ViewerShell.js';
 import Footage from './Footage.js';
 import { chat, Dot, Messages, TextDisclosure } from './parts.js';
 import Markdown from './Markdown.js';
 import MdEditor from './MdEditor.js';
-import Storyboard, { GenInfo, ImageCard, PlanCard, Sheets } from './Storyboard.js';
+import Storyboard, { GenInfo, ImageCard, PlanCard, Sheets, Strip } from './Storyboard.js';
 
 const baseName = (n) => n.split('/').pop();
 const STATE = { done: 'Done', current: 'Current', todo: 'Not started' };
@@ -50,7 +50,7 @@ const DISCARDABLE = /^(drafts|clips)\/([^/]+|plans\/[^/]+\.json)$/;
 function DiscardButton({ ws, brand, ad, file }) {
   const [busy, setBusy] = useState(false);
   const discard = () => { setBusy(true); editApi(ws, brand, ad)({ discard: file }).catch(() => setBusy(false)); };
-  return <button type="button" className="btn btn--mini" disabled={busy} onClick={discard} title="Delete for good"><IcTrash />Delete</button>;
+  return <button type="button" className="btn btn--icon btn--mini" disabled={busy} onClick={discard} aria-label="Delete" title="Delete for good"><IcTrash /></button>;
 }
 
 // A generation plan (clips/plans/): Generate leaves the agent a comment to run it, which its review loop picks up.
@@ -58,6 +58,99 @@ function GenerateButton({ ws, brand, ad, file, asked }) {
   const [busy, setBusy] = useState(false);
   const go = () => { setBusy(true); editApi(ws, brand, ad)({ comment: { file, text: 'Generate this.' } }).catch(() => setBusy(false)); };
   return <button type="button" className="btn btn--mini" aria-pressed={asked} disabled={busy || asked} onClick={go} title="Ask the agent to generate it"><IcSpark />{asked ? 'Asked' : 'Generate'}</button>;
+}
+
+// Each take's chip on line n: Take 1, 2… oldest first for those made for the line (clip-NN-sLL…), Whole 1, 2… for the
+// clip's whole takes, else its file name (a take of another line the edit plays here).
+const takeChips = (takes, n) => {
+  const kind = (t) => { const m = /^clip-\d+(?:-s0*(\d+))?(?:-[^/.]+)?\.\w+$/.exec(baseName(t.name)); return !m ? null : m[1] ? (m[1] === n ? 'Take' : null) : 'Whole'; };
+  const count = {}, label = new Map();
+  for (const t of [...takes].sort((a, b) => a.v - b.v)) { const k = kind(t); label.set(t, k ? `${k} ${(count[k] = (count[k] || 0) + 1)}` : baseName(t.name).replace(/\.\w+$/, '')); }
+  return label;
+};
+
+// A song ad's storyboard (make-ai-song): a card per line.
+function LineCards({ ws, brand, ad, cards, comments }) {
+  return <Strip label="Lines">{cards.map((c, i) => <LineCard key={`${c.n}-${i}`} ws={ws} brand={brand} ad={ad} c={c} comments={comments} />)}</Strip>;
+}
+
+// A line with its draft first (a plan newer than its newest take, to generate), else the take picked by its chips
+// (newest first; the one the edit plays first shown, ticked), else the line alone. Top to bottom: clip, line and time
+// (Delete at the right), the take (a draft has no picture: its refs are the look, not the shot), the scene, the take
+// chips, how the picked take was (or would be) made, then the line's stills (images made for it), each with how it was
+// made. A take landing while it shows is picked and scrolled to, and played if this window is the one in use (another
+// Studio window or tab left open on it stays quiet).
+function LineCard({ ws, brand, ad, c, comments }) {
+  const [picked, setPicked] = useState(null), [fresh, setFresh] = useState(null);
+  const newest = c.takes[0]?.name, seen = useRef(newest);
+  useEffect(() => {
+    if (!newest || newest === seen.current) return;
+    seen.current = newest;
+    setPicked(newest);
+    if (document.visibilityState === 'visible' && document.hasFocus()) setFresh(newest);
+    requestAnimationFrame(() => { // along the strip only, the page stays put
+      const card = document.querySelector(`.sb-card[aria-label="${CSS.escape(baseName(newest))}"]`), strip = card?.closest('.sb__strip');
+      if (strip) strip.scrollBy({ left: card.getBoundingClientRect().left - strip.getBoundingClientRect().left - (parseFloat(getComputedStyle(strip).scrollPaddingLeft) || 0), behavior: 'smooth' });
+    });
+  }, [newest]);
+  const draft = c.plan && (!c.takes.length || c.plan.v > c.takes[0].v) ? c.plan : null, s = c.shot;
+  const take = !(draft && (picked == null || picked === draft.name)) && (c.takes.find((t) => t.name === picked) || c.takes.find((t) => t.name === c.used) || c.takes[0]);
+  const name = `Clip ${c.clip} · #${c.n} · ${s.time} s`, where = [s.setting, s.who].filter((x) => x && x !== '—').join(' · ');
+  const labels = takeChips(c.takes, c.n), chips = c.takes.length > 0 && (
+    <div className="chips sb-takes" role="group" aria-label="Takes">
+      {draft && <button type="button" className="chip" aria-pressed={!take} title={baseName(draft.name)} onClick={() => setPicked(draft.name)}>Draft</button>}
+      {c.takes.map((t) => (
+        <button key={t.p} type="button" className="chip" aria-pressed={t === take} title={`${baseName(t.name)}${t.name === c.used ? ' (in the edit)' : ''}`} onClick={() => setPicked(t.name)}>
+          {t.name === c.used && <IcCheck />}{labels.get(t)}
+        </button>
+      ))}
+    </div>
+  );
+  const shots = (
+    <div className="sb-fields">
+      {where && <div className="sb-line__who" title="Setting · who">{where}</div>}
+      {s.line && <div className="sb-line" title="Line"><IcQuote /><strong>{s.line}</strong></div>}
+      {s.feeling && <div className="sb-line" title="Feeling"><IcSpark /><span>{s.feeling}</span></div>}
+      {s.see && <div className="sb-line" title="What we see"><IcEye /><span>{s.see}</span></div>}
+    </div>
+  );
+  const stills = c.stills.length > 0 && <Stills ws={ws} brand={brand} stills={c.stills} />;
+  if (take) return (
+    <ImageCard key={take.p} ws={ws} brand={brand} name={name} title={baseName(take.name)} file={take} gen={take.gen} autoPlay={take.name === fresh}
+      info={<>{shots}{chips}</>} thread={<><ImageThread comments={comments.filter((n) => n.file === take.name)} />{stills}</>}
+      remove={<DiscardButton ws={ws} brand={brand} ad={ad} file={take.name} />} />
+  );
+  if (draft) return (
+    <PlanCard ws={ws} brand={brand} name={name} gen={draft.gen} picture={false} thread={stills} remove={<DiscardButton ws={ws} brand={brand} ad={ad} file={draft.name} />} info={<>{shots}{chips}
+      <div className="sb-card__acts"><GenerateButton ws={ws} brand={brand} ad={ad} file={draft.name} asked={comments.some((n) => n.file === draft.name && n.status === 'open')} /></div></>} />
+  );
+  return (
+    <article className="sb-card sb-card--file" aria-label={name}>
+      <div className="sb-card__head"><span className="sb-card__name">{name}</span><small className="sb-card__tag">No plan yet</small></div>
+      <div className="sb-card__body">{shots}{stills}</div>
+    </article>
+  );
+}
+
+// A line's stills (newest first), one at a time picked by its chips (Still 1, 2… oldest first), with how it was made: the
+// newest, until one is picked; a new one landing is picked.
+function Stills({ ws, brand, stills }) {
+  const [picked, setPicked] = useState(null);
+  const newest = stills[0].name, seen = useRef(newest);
+  useEffect(() => { if (newest !== seen.current) { seen.current = newest; setPicked(null); } }, [newest]);
+  const f = stills.find((s) => s.name === picked) || stills[0], src = fileUrl(ws, brand, f.p, f.v);
+  return (
+    <section className="sb-still" aria-label="Stills">
+      <div className="eyebrow">{stills.length > 1 ? 'Stills' : 'Still'}</div>
+      {stills.length > 1 && (
+        <div className="chips sb-takes" role="group" aria-label="Stills">
+          {stills.map((s, i) => <button key={s.p} type="button" className="chip" aria-pressed={s === f} title={baseName(s.name)} onClick={() => setPicked(s.name)}>Still {stills.length - i}</button>)}
+        </div>
+      )}
+      <a href={src} target="_blank" rel="noreferrer" title={baseName(f.name)}><img src={src} alt="" loading="lazy" /></a>
+      <GenInfo ws={ws} brand={brand} label="Still" gen={f.gen} bare />
+    </section>
+  );
 }
 
 // "5_V8_Piel-De-Bebe_Static_…" → "V8 · Piel de bebe" (sentence case; "… · Story" for its 9:16); other names as they are.
@@ -91,9 +184,8 @@ function Files({ ws, brand, ad, files, view, script, comments }) {
   const n = useColumns();
   const columns = useMemo(() => (pairs.some((g) => g.length > 1) ? null : masonry([...plans, ...[...images, ...videos].sort(newest)], n, (f) => 1 / aspectOf(f))), [pairs, plans, images, videos, n]);
   const card = (f) => f.type === 'plan' ? (
-    <PlanCard key={f.p} ws={ws} brand={brand} name={baseName(f.name).replace(/\.json$/, '')} gen={f.gen}>
+    <PlanCard key={f.p} ws={ws} brand={brand} name={baseName(f.name).replace(/\.json$/, '')} gen={f.gen} remove={<DiscardButton ws={ws} brand={brand} ad={ad} file={f.name} />}>
       <GenerateButton ws={ws} brand={brand} ad={ad} file={f.name} asked={comments.some((c) => c.file === f.name && c.status === 'open')} />
-      <DiscardButton ws={ws} brand={brand} ad={ad} file={f.name} />
     </PlanCard>
   ) : (
     <ImageCard
@@ -101,8 +193,8 @@ function Files({ ws, brand, ad, files, view, script, comments }) {
       onOpen={() => setZoom(images.indexOf(f))}
       promptText={f.prompt && <TextDisclosure ws={ws} brand={brand} label="Prompt" file={f.prompt} />}
       thread={<ImageThread comments={comments.filter((n) => n.file === f.name)} />}
+      remove={DISCARDABLE.test(f.name) && <DiscardButton ws={ws} brand={brand} ad={ad} file={f.name} />}
     >
-      {DISCARDABLE.test(f.name) && <DiscardButton ws={ws} brand={brand} ad={ad} file={f.name} />}
       {f.type === 'image' && /^(drafts|final)\//.test(f.name) && <RenderButton ws={ws} brand={brand} ad={ad} file={f.name} />}
     </ImageCard>
   );
@@ -294,7 +386,7 @@ function Panel({ ws, brand, step, data }) {
   const pn = step.panel || {};
   const { storyboard, footage } = data;
   if (pn.editor) return <section className="flow-panel"><Editor ws={ws} brand={brand} ad={data.folder} edit={data.edit} /></section>;
-  const has = pn.prompt || pn.note || pn.md || pn.fields || pn.files || pn.voices || pn.voiceCards || pn.sheets || (pn.storyboard && storyboard) || (pn.footage && footage);
+  const has = pn.prompt || pn.note || pn.md || pn.fields || pn.files || pn.voices || pn.voiceCards || pn.lineCards || pn.sheets || (pn.storyboard && storyboard) || (pn.footage && footage);
   return (
     <section className="flow-panel">
       {!has && (
@@ -315,6 +407,7 @@ function Panel({ ws, brand, step, data }) {
       {pn.sheets && <Sheets ws={ws} brand={brand} sheets={pn.sheets} />}
       {pn.voices && <Voices ws={ws} brand={brand} ad={data.folder} takes={pn.voices} />}
       {pn.voiceCards && <VoiceCards ws={ws} brand={brand} ad={data.folder} cards={pn.voiceCards} />}
+      {pn.lineCards && <LineCards ws={ws} brand={brand} ad={data.folder} cards={pn.lineCards} comments={data.comments || []} />}
       {pn.files && <Files ws={ws} brand={brand} ad={data.folder} files={pn.files} view={pn.view} script={step.key === 'script' || step.script} comments={data.comments || []} />}
       {pn.footage && footage && <Footage ws={ws} brand={brand} ad={data.folder} footage={footage} comments={data.comments || []} />}
     </section>
@@ -328,11 +421,35 @@ const defaultStep = (d) => d.steps.find((s) => s.panel?.editor)?.key
   || [...d.steps].reverse().find((s) => s.done)?.key
   || d.steps[0]?.key;
 
+// Where each ad's steps were scrolled (the page, and each swipe strip across), remembered in this browser.
+const spots = storedMap('ad-production-kit-studio:spots');
+
 function Detail({ ws, brand, ad }) {
   const { data, error, load } = useBrandData(ws, brand, `workflow?ad=${encodeURIComponent(ad)}`);
-  const [sel, setSel] = useState(null);
+  const [sel, setSel] = useStored(`ad-production-kit-studio:step:${ws}/${brand}/${ad}`, null);
   const steps = data?.steps || [];
   const step = steps.find((s) => s.key === sel) || (data && steps.find((s) => s.key === defaultStep(data)));
+  // A step opens where it was left: its scroll is noted as it moves and put back once it shows, again and again for
+  // 2 s as its media loads in (scrolls then aren't noted), until the user moves.
+  const key = step && `${ws}/${brand}/${ad}:${step.key}`;
+  useEffect(() => {
+    if (!key) return undefined;
+    const strips = () => [...document.querySelectorAll('.flow-page .sb__strip')], page = document.scrollingElement, s = spots.get(key);
+    const note = () => spots.set(key, { y: page.scrollTop, x: strips().map((el) => el.scrollLeft) });
+    const put = () => { page.scrollTop = s.y; strips().forEach((el, i) => { el.scrollLeft = s.x[i] ?? el.scrollLeft; }); };
+    const MOVES = ['wheel', 'pointerdown', 'keydown', 'touchstart'];
+    let held = 0;
+    const free = () => { clearInterval(held); held = 0; MOVES.forEach((m) => removeEventListener(m, free, true)); };
+    if (s) {
+      put();
+      held = setInterval(put, 100);
+      setTimeout(free, 2000);
+      MOVES.forEach((m) => addEventListener(m, free, true));
+    }
+    const onScroll = () => { if (!held) note(); };
+    document.addEventListener('scroll', onScroll, true);
+    return () => { free(); document.removeEventListener('scroll', onScroll, true); };
+  }, [key]);
 
   const head = (
     <>

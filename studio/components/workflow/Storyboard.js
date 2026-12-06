@@ -6,7 +6,7 @@ import { Fragment, useEffect, useRef, useState } from 'react';
 import { fileUrl } from '../../lib/client/api.js';
 import { when } from '../../lib/client/format.js';
 import { isTyping } from '../../lib/client/hooks.js';
-import { IcCal, IcCamera, IcChip, IcClock, IcCut, IcEye, IcEyeOff, IcFile, IcFilm, IcFrame, IcGrid, IcImage, IcLeft, IcMotion, IcPlay, IcQuote, IcRight, IcServer, IcSound, IcSpark, IcText, IcX } from '../icons.js';
+import { IcCal, IcCamera, IcChip, IcClock, IcCut, IcEye, IcFile, IcFilm, IcFrame, IcGrid, IcImage, IcMotion, IcPlay, IcQuote, IcServer, IcSound, IcSpark, IcText, IcX } from '../icons.js';
 import Markdown, { Inline } from './Markdown.js';
 import Player from '../Player.js';
 
@@ -172,57 +172,55 @@ function ShotCard({ ws, brand, shot }) {
 }
 
 // Any generated image a step shows (a draft, a final, a sheet, a look) as a frame's card: its name, the picture at its own
-// ratio (click opens it), a Details button (left) that shows how it was made, the step's actions (children, right). A file
-// without a sidecar shows its prompt file (promptText) instead.
-export function ImageCard({ ws, brand, name, title, file, gen, promptText, thread, onOpen, children }) {
+// ratio (click opens it), the step's actions (children), then what it shows (info), how it was made, and its comments
+// (thread). A file without a sidecar shows its prompt file (promptText) instead. remove: its Delete, in the top right corner.
+export function ImageCard({ ws, brand, name, title, file, gen, promptText, info, thread, onOpen, remove, autoPlay, children }) {
   const [ratio, setRatio] = useState(null);
-  const [details, setDetails] = useState(false);
   const src = fileUrl(ws, brand, file.p, file.v);
   return (
     <article className="sb-card sb-card--file" aria-label={title || name}>
-      <div className="sb-card__head"><span className="sb-card__name" title={title}>{name}</span></div>
+      <div className="sb-card__head"><span className="sb-card__name" title={title}>{name}</span>{remove}</div>
       {file.type === 'video' ? (
         <div className="sb-media" style={ratio ? { aspectRatio: ratio } : undefined}>
-          <Player src={src} label={title || name} onLoadedMetadata={(e) => setRatio(e.target.videoWidth / e.target.videoHeight)} />
+          <Player src={src} label={title || name} autoPlay={autoPlay} onLoadedMetadata={(e) => setRatio(e.target.videoWidth / e.target.videoHeight)} />
         </div>
       ) : (
         <button type="button" className="sb-media sb-media--open" style={ratio ? { aspectRatio: ratio } : undefined} onClick={onOpen} aria-label={`Open ${title || name}`}>
           <img src={src} alt="" loading="lazy" onLoad={(e) => setRatio(e.target.naturalWidth / e.target.naturalHeight)} />
         </button>
       )}
-      {(children || gen || promptText || thread) && (
+      {(children || gen || promptText || info || thread) && (
         <div className="sb-card__body">
-          {(children || gen) && (
-            <div className="sb-card__acts">
-              {gen && <button type="button" className="btn btn--mini" aria-expanded={details} onClick={() => setDetails(!details)}>{details ? <><IcEyeOff />Hide details</> : <><IcEye />Show details</>}</button>}
-              <span className="sb-card__acts-end">{children}</span>
-            </div>
-          )}
-          {details && <GenInfo ws={ws} brand={brand} label="Details" gen={gen} bare />}
-          {thread}
+          {children && <div className="sb-card__acts"><span className="sb-card__acts-end">{children}</span></div>}
+          {info}
+          <GenInfo ws={ws} brand={brand} label="Details" gen={gen} bare />
           {!gen && promptText}
+          {thread}
         </div>
       )}
     </article>
   );
 }
 
-// A generation not run yet (a plan): its source video (or first reference) as the picture, then everything it would
-// send, open, so the user checks it before credits are spent.
-export function PlanCard({ ws, brand, name, gen, children }) {
-  const src = gen?.refs.find((r) => r.type === 'video' && r.p) || gen?.refs.find((r) => r.type === 'image' && r.p);
+// A generation not run yet (a plan): its source video (or first reference) as the picture unless picture is false,
+// then the step's info and everything it would send, open, so the user checks it before credits are spent. remove: as ImageCard's;
+// thread: what follows, last.
+export function PlanCard({ ws, brand, name, gen, info, picture = true, remove, thread, children }) {
+  const src = picture && (gen?.refs.find((r) => r.type === 'video' && r.p) || gen?.refs.find((r) => r.type === 'image' && r.p));
   const href = src && fileUrl(ws, brand, src.p, src.v);
   return (
     <article className="sb-card sb-card--file sb-card--plan" aria-label={name}>
-      <div className="sb-card__head"><span className="sb-card__name">{name}</span><small className="sb-card__tag">Not generated</small></div>
+      <div className="sb-card__head"><span className="sb-card__name">{name}</span><small className="sb-card__tag">Not generated</small>{remove}</div>
       {href && (
         <div className="sb-media" style={{ aspectRatio: String(gen.params.aspect || '9:16').replace(':', ' / ') }}>
           {src.type === 'video' ? <Player src={href} label={name} /> : <img src={href} alt="" loading="lazy" />}
         </div>
       )}
       <div className="sb-card__body">
-        <div className="sb-card__acts"><span className="sb-card__acts-end">{children}</span></div>
+        {children && <div className="sb-card__acts"><span className="sb-card__acts-end">{children}</span></div>}
+        {info}
         <GenInfo ws={ws} brand={brand} label="Plan" gen={gen} bare open />
+        {thread}
       </div>
     </article>
   );
@@ -236,7 +234,9 @@ export function Sheets({ ws, brand, sheets }) {
   );
 }
 
-export default function Storyboard({ ws, brand, sb }) {
+// Cards in a horizontal swipe strip (scroll-snap); the arrow keys (unless a field has focus) step it a card at a time.
+// lead: what sits above it.
+export function Strip({ lead, label, children }) {
   const strip = useRef(null);
   // Scroll d cards from the one at the snap edge.
   const step = (d) => {
@@ -251,8 +251,6 @@ export default function Storyboard({ ws, brand, sb }) {
   };
   const stepRef = useRef(step);
   stepRef.current = step;
-
-  // Arrow keys step the strip unless a field has focus.
   useEffect(() => {
     const onKey = (e) => {
       if (isTyping(e)) return;
@@ -261,27 +259,28 @@ export default function Storyboard({ ws, brand, sb }) {
     document.addEventListener('keydown', onKey);
     return () => document.removeEventListener('keydown', onKey);
   }, []);
-
   return (
     <div>
-      <div className="sb__bar">
-        {sb.blocking ? (
-          <details className="disclosure sb__blocking">
-            <summary>Blocking</summary>
-            <Markdown text={sb.blocking} />
-          </details>
-        ) : <div className="spacer" />}
-        <button type="button" className="btn btn--icon" aria-label="Previous shot" title="Previous shot (←)" onClick={() => step(-1)}><IcLeft /></button>
-        <button type="button" className="btn btn--icon" aria-label="Next shot" title="Next shot (→)" onClick={() => step(1)}><IcRight /></button>
-      </div>
-      <div className="sb__strip" ref={strip} aria-label="Storyboard shots">
-        {sb.rows.map((r, i) => (
-          <Fragment key={`${r.n ?? 'x'}-${i}`}>
-            {r.scene && r.scene !== sb.rows[i - 1]?.scene && <div className="sb-scene"><span>{r.scene}</span></div>}
-            <ShotCard ws={ws} brand={brand} shot={r} />
-          </Fragment>
-        ))}
-      </div>
+      {lead && <div className="sb__bar">{lead}</div>}
+      <div className="sb__strip" ref={strip} aria-label={label}>{children}</div>
     </div>
+  );
+}
+
+export default function Storyboard({ ws, brand, sb }) {
+  return (
+    <Strip label="Storyboard shots" lead={sb.blocking && (
+      <details className="disclosure sb__blocking">
+        <summary>Blocking</summary>
+        <Markdown text={sb.blocking} />
+      </details>
+    )}>
+      {sb.rows.map((r, i) => (
+        <Fragment key={`${r.n ?? 'x'}-${i}`}>
+          {r.scene && r.scene !== sb.rows[i - 1]?.scene && <div className="sb-scene"><span>{r.scene}</span></div>}
+          <ShotCard ws={ws} brand={brand} shot={r} />
+        </Fragment>
+      ))}
+    </Strip>
   );
 }

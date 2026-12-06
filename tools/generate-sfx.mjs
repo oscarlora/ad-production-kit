@@ -1,8 +1,8 @@
 #!/usr/bin/env node
-// generate-sfx.mjs — isolated sound effects with ElevenLabs on sunra.ai (two takes per run).
+// generate-sfx.mjs — isolated sound effects with ElevenLabs on sunra.ai, or fal.ai as the fallback (two takes per run).
 
 import { die, parseArgs, usage } from './lib/catalog.mjs';
-import { envHelp, errorText, runHelp, runOpts, runProviders, saveResults, sunraJob, times, workspaceKeys, writeSidecars } from './lib/providers.mjs';
+import { envHelp, errorText, queueJob, runHelp, runOpts, runProviders, saveResults, times, workspaceKeys, writeSidecars } from './lib/providers.mjs';
 
 const MAX = 450;
 const FLAGS = ['prompt', 'out', 'num', 'timeout', 'provider'];
@@ -17,7 +17,7 @@ Required:
   --out <path>             Output audio path under workspaces/<Workspace>/...
 
 Optional:
-${runHelp(600, { num: 'Runs (default 1)', unlisted: false, providers: 'No AI Gateway here: sunra only' })}
+${runHelp(600, { num: 'Runs (default 1)', unlisted: false, providers: 'fal.ai carries it too (the same Sound Effects v2); no AI Gateway here' })}
 
 ${envHelp()}`;
 
@@ -29,10 +29,13 @@ const text = String(args.prompt).trim();
 if (text.length > MAX) die(`prompt is ${text.length} chars; the limit is ${MAX}`);
 const { num, timeout } = runOpts(args, 600);
 const model = 'elevenlabs-sound-effects';
+// Both take { text } and return { audio }.
+const OP = 'text-to-sound-effects';
+const entry = { name: model, sunra: 'elevenlabs/sound-effects', fal: { [OP]: 'fal-ai/elevenlabs/sound-effects/v2' } };
 try {
   const { W } = workspaceKeys(args.out);
-  const sunra = () => times(num * 2, async () => [(await sunraJob('elevenlabs/sound-effects/text-to-sound-effects', { text }, timeout)).audio.url]);
-  const { results, provider } = await runProviders({ entry: { name: model, sunra: true }, provider: args.provider, ws: W, sunra });
+  const run = (q) => () => times(num * 2, async () => [(await queueJob(q, entry, OP, { text }, timeout)).audio.url]);
+  const { results, provider } = await runProviders({ entry, provider: args.provider, ws: W, sunra: run('sunra'), fal: run('fal') });
   const saved = await saveResults(results, args.out, { fallbackExt: 'mp3' });
   await writeSidecars(saved, { tool: 'generate-sfx', model, provider, prompt: text });
 } catch (e) { die(errorText(e)); }

@@ -704,7 +704,8 @@ kbd { font: inherit; font-size: var(--text-xs); color: var(--muted); background:
 .ft-callout__item svg { width: 14px; height: 14px; flex: none; color: var(--muted); }
 .ft-rows { display: flex; flex-direction: column; gap: 24px; }
 .ft-row { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); gap: 20px; align-items: start; }
-.ft-clip .player, .ft-clip__empty { width: 100%; border-radius: var(--radius); background: var(--media-bg); box-shadow: 0 0 0 1px var(--media-outline); overflow: hidden; }
+.ft-clip .player, .ft-clip__img, .ft-clip__empty { width: 100%; border-radius: var(--radius); background: var(--media-bg); box-shadow: 0 0 0 1px var(--media-outline); overflow: hidden; }
+.ft-clip__img { display: block; }
 .ft-clip { position: sticky; top: calc(var(--bar-h) + 16px); }
 .ft-clip__empty { aspect-ratio: 9 / 16; display: grid; place-items: center; color: var(--faint); background: var(--bg-subtle); box-shadow: none; border: 1px dashed var(--line-strong); }
 .ft-head { display: flex; align-items: baseline; gap: 8px; min-height: var(--control-h-sm); }
@@ -739,6 +740,7 @@ kbd { font: inherit; font-size: var(--text-xs); color: var(--muted); background:
   scroll-snap-type: x mandatory; scroll-padding: 0 var(--page-pad);
   margin: 0 calc(-1 * var(--page-pad)); padding: 2px var(--page-pad) 16px;
 }
+.sb__strip:first-child { margin-top: -2px; } /* its 2px top room (for the cards' edges) inside the page's padding */
 .sb-scene {
   flex: none; align-self: stretch; scroll-snap-align: start;
   writing-mode: vertical-rl;
@@ -768,8 +770,11 @@ kbd { font: inherit; font-size: var(--text-xs); color: var(--muted); background:
 .sb-play:hover { background: var(--bg); }
 .sb-play:active { transform: translate(-50%, -50%) scale(0.95); }
 .sb-play svg { width: 16px; height: 16px; margin-left: 2px; }
-.sb-takes { display: flex; width: fit-content; max-width: calc(100% - 24px); margin: 10px 12px 0; overflow-x: auto; scrollbar-width: none; }
+.sb-takes { display: flex; width: fit-content; max-width: 100%; overflow-x: auto; scrollbar-width: none; }
+.sb-takes .chip svg { width: 14px; height: 14px; }
 .sb-card__body { display: flex; flex-direction: column; gap: 10px; padding: 12px; }
+.sb-still { display: flex; flex-direction: column; gap: 8px; padding-top: 12px; border-top: 1px solid var(--line); }
+.sb-still img { display: block; width: 100%; border-radius: var(--radius-sm); }
 .sb-on .eyebrow { margin-right: 4px; }
 
 /* Image cards (any generated image a step shows): a frame's card in a grid, its details folded */
@@ -783,6 +788,7 @@ kbd { font: inherit; font-size: var(--text-xs); color: var(--muted); background:
 .masonry .sb-card { flex: none; } /* in a masonry column the strip's flex-basis would cap its height */
 .sb-card__name { flex: 1; min-width: 0; font-size: var(--text-sm); font-weight: 500; color: var(--fg); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .sb-media--open { display: block; width: 100%; aspect-ratio: 4 / 5; padding: 0; border: 0; cursor: zoom-in; }
+.sb-card__head .btn--icon { width: 24px; margin: -4px -6px -4px 0; } /* Delete, in the corner */
 .sb-card__acts { display: flex; gap: 6px; }
 .sb-card__acts-end { display: flex; gap: 6px; margin-left: auto; }
 .gen--fold > summary { cursor: pointer; width: fit-content; transition: color var(--dur) var(--ease-out); }
@@ -922,8 +928,6 @@ kbd { font: inherit; font-size: var(--text-xs); color: var(--muted); background:
 .ed__tools .chip:disabled { opacity: 0.5; cursor: default; }
 .ed__tools i { width: 1px; height: 14px; margin: 0 3px; background: var(--line-strong); }
 .ed__stage[data-mode="edit"] { cursor: default; } /* picking and moving clips; commenting keeps the speech bubble */
-.ed__stage[data-mode="shape"] { cursor: crosshair; }
-.ed__stage[data-mode="text"] { cursor: text; }
 /* A shape's kinds in its settings, a tile each drawing it */
 .ed__shapes { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
 .ed__shape { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 10px 4px 8px; font: inherit; font-size: var(--text-xs); color: var(--muted); background: var(--fill); border: 0; border-radius: var(--radius-sm); cursor: pointer; }

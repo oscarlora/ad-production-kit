@@ -5,7 +5,7 @@
 //
 //   {
 //     "id": 41,
-//     "status": "in-progress | pending-review | approved",    // making it · made, waiting for the user · approved
+//     "status": "in-progress | pending-review | approved | cancelled", // making it · made, waiting for the user · approved · dropped
 //     "concept":   { "product": "", "persona": "", "awareness": "", "angle": "", "format": "" },
 //     "swipe":     "00198",                                           // the swipe item (catalog id) it replicates//     "meta":      { "headline": "", "primary_text": "" },            // Meta in-platform copy, copied from the ad's meta.md (write-meta-copy); several versions: { "V1": {…}, … }
 //     "generation": {

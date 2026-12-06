@@ -4,7 +4,7 @@
 // the user's comments and the agent's replies. Passed checks come ticked and an all-pass scene approved; the user ticks
 // checks (all ticked approves the scene) or calls it (Approve ticks all; Reshoot with what to change).
 import { useEffect, useState } from 'react';
-import { editApi, fileUrl } from '../../lib/client/api.js';
+import { editApi, fileUrl, mediaType } from '../../lib/client/api.js';
 import { IcAlert, IcCheck, IcX } from '../icons.js';
 import Player from '../Player.js';
 import { Inline } from './Markdown.js';
@@ -71,7 +71,9 @@ function Scene({ ws, brand, row, comments, onComment, onDecide }) {
     <article className="ft-row">
       <div className="ft-clip">
         {row.clip ? (
-          <Player src={fileUrl(ws, brand, row.clip.p, row.clip.v, 720)} label={row.scene} />
+          mediaType(row.clip.p) === 'image'
+            ? <img className="ft-clip__img" src={fileUrl(ws, brand, row.clip.p, row.clip.v, 720)} alt={row.scene} />
+            : <Player src={fileUrl(ws, brand, row.clip.p, row.clip.v, 720)} label={row.scene} />
         ) : <div className="ft-clip__empty">No clip</div>}
       </div>
       <div className="ft-body">

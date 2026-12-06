@@ -1,14 +1,15 @@
 #!/usr/bin/env node
-// generate-video.mjs — generate video ads on sunra.ai: Seedance 2.5, Gemini Omni 1.2 Flash, or MiniMax H3 Max
-// (tools/lib/providers.mjs MODELS).
+// generate-video.mjs — generate video ads on sunra.ai, or fal.ai / the AI Gateway as fallbacks: Seedance 2.5,
+// Gemini Omni 1.2 Flash, MiniMax H3 Max or HeyGen Video 1 (tools/lib/providers.mjs MODELS).
 // Each saved file gets a gen/<stem>.gen.json sidecar.
 
 import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { die, ffprobeJson, mimeOf, parseArgs, usage } from './lib/catalog.mjs';
 import {
-  brandRel, envHelp, errorText, findSidecar, gatewayClient, logGatewayWarnings, pickModel, presignRef, runHelp, runOpts,
-  runProviders, saveResults, sunraJob, sunraUpload, times, uploadAll, userError, workspaceKeys, writeSidecars,
+  blocked, brandRel, envHelp, errorText, falUpload, findSidecar, gatewayClient, logGatewayWarnings, pickModel, presignRef,
+  queueJob, runHelp, runOpts, runProviders, saveResults, sunraUpload, times, uploadAll, userError, workspaceKeys,
+  writeSidecars,
 } from './lib/providers.mjs';
 
 const HELP = `generate-video.mjs — video ad generator (sunra.ai)
@@ -25,8 +26,9 @@ Required:
 
 Model:
   --model <name>           seedance-2.5 (default) | gemini-omni-1.2-flash, which can rework (restyle,
-                           relight, edit) one video it is given | minimax-h3-max. All add their own
-                           sound; only seedance-2.5 can turn it off (--no-audio)
+                           relight, edit) one video it is given | minimax-h3-max | heygen-video-1
+                           (sunra only; prompts cite references as <Picture 1>, <Video 1>, <Audio 1>).
+                           All add their own sound; only seedance-2.5 can turn it off (--no-audio)
 
 Inputs (local files or http(s) URLs). A clip takes frames OR references, never both:
   --first-frame <path|url> Lock the opening frame (seedance-2.5, minimax: it sets the shape, no --aspect)
@@ -41,25 +43,31 @@ Inputs (local files or http(s) URLs). A clip takes frames OR references, never b
                 edited (mp4, max 10 s; cut the stretch first) and the clip's length follows it.
                 No --audio
   minimax:      9 images, 3 videos and 3 audios (2-15 s each, 15 s total per kind)
+  heygen:       9 images, 3 videos (only their first 5 s count) and 3 audios; --first-frame, no --last-frame
 
 Optional:
   --resolution <res>       seedance-2.5: 480p (default) | 720p | 1080p
                            omni: 720p (default) | 360p | 1080p | 4k
                            minimax: 768p (default) | 480p
+                           heygen: 768p (default; same price as 480p) | 480p | 1080p | 2k
   --duration <seconds>     5 (default). seedance-2.5: 4-30, or auto (the model picks).
-                           omni: 3-15 (3-10 with both frames; none with a --video). minimax: 5-15
-  --aspect <ratio>         seedance-2.5, minimax: 1:1 4:3 3:4 16:9 9:16 21:9 adaptive (default)
+                           omni: 3-15 (3-10 with both frames; none with a --video). minimax, heygen: 5-15
+  --aspect <ratio>         seedance-2.5, minimax, heygen: 1:1 4:3 3:4 16:9 9:16 21:9 adaptive (default)
                            omni: 9:16 (default) | 16:9
   --no-audio               seedance-2.5 only: no generated sound
   --upgrade <clip>         seedance-2.5: remake a 480p take at 1080p as the same take (same motion,
-                           timing and voice), within 7 days of it, at the 1080p rate. --out defaults
-                           to <clip>-1080p.mp4
-${runHelp(600, { providers: 'The Gateway carries seedance-2.5 only' })}
+                           timing and voice), within 7 days of it, at the 1080p rate, on the provider
+                           that made it (sunra or fal). --out defaults to <clip>-1080p.mp4
+${runHelp(600, { providers: [
+  'fal.ai carries all three (seedance-2.5: its US-hosted build). There omni',
+  'edits a --video only without --image; seedance takes mp4/mov videos and',
+  'mp3/wav audios only. The Gateway carries seedance-2.5 only',
+] })}
 
 ${envHelp()}`;
 
 // Limits per model, from the docs linked in MODELS. res = our name -> sunra's value.
-const OMNI = 'gemini-omni-1.2-flash', MINIMAX = 'minimax-h3-max';
+const OMNI = 'gemini-omni-1.2-flash', MINIMAX = 'minimax-h3-max', HEYGEN = 'heygen-video-1';
 const LIMITS = {
   'seedance-2.5': {
     res: { '480p': '480p', '720p': '720p', '1080p': '1080p' }, durations: [4, 30], aspects: ['1:1', '4:3', '3:4', '16:9', '9:16', '21:9', 'adaptive'],
@@ -67,42 +75,72 @@ const LIMITS = {
   },
   [OMNI]: { res: { '720p': '720p', '360p': '360p', '1080p': '1080p', '4k': '4k' }, durations: [3, 15], aspects: ['9:16', '16:9'], images: 6, videos: 1, audios: 0 },
   [MINIMAX]: { res: { '768p': '768P', '480p': '480P' }, durations: [5, 15], aspects: ['1:1', '4:3', '3:4', '16:9', '9:16', '21:9', 'adaptive'], images: 9, videos: 3, audios: 3 },
+  [HEYGEN]: { res: { '768p': '768p', '480p': '480p', '1080p': '1080p', '2k': '2k' }, durations: [5, 15], aspects: ['1:1', '4:3', '3:4', '16:9', '9:16', '21:9', 'adaptive'], images: 9, videos: 3, audios: 3 },
 };
 
-// [operation, input] on sunra (each model's API tab on sunra.ai), with hosted URLs in o; omni edits a --video.
+// The operation (sunra's name; MODELS maps fal's): omni edits a --video.
+const opOf = (o, omni) => (omni && o.videoUrls.length ? 'video-to-video' : o.refs ? 'reference-to-video' : o.firstFrameUrl || o.lastFrameUrl ? 'image-to-video' : 'text-to-video');
+const listed = (lists) => Object.fromEntries(Object.entries(lists).filter(([, v]) => v.length));
+
+// [operation, input] on sunra (each model's API tab on sunra.ai), with hosted URLs in o.
 // A Seedance 480p take is a draft: same price and look as a normal 480p one, and it keeps --upgrade open.
-function sunraInput(o, omni, minimax) {
-  const op = omni && o.videoUrls.length ? 'video-to-video' : o.refs ? 'reference-to-video' : o.firstFrameUrl || o.lastFrameUrl ? 'image-to-video' : 'text-to-video';
+function sunraInput(o, omni, minimax, heygen) {
+  const op = opOf(o, omni);
   if (omni) {
     const images = o.imageUrls.length ? { image_urls: o.imageUrls } : {};
     if (op === 'video-to-video') return [op, { prompt: o.prompt, video: o.videoUrls[0], ...images }];
     return [op, { prompt: o.prompt, duration: o.duration, resolution: o.res, aspect_ratio: o.aspect, image: o.firstFrameUrl, last_image: o.lastFrameUrl, ...images }];
   }
-  const lists = { reference_images: o.imageUrls, reference_videos: o.videoUrls, reference_audios: o.audioUrls };
+  const lists = listed({ reference_images: o.imageUrls, reference_videos: o.videoUrls, reference_audios: o.audioUrls });
+  if (heygen) return [op, {
+    prompt: o.prompt, duration: o.duration, resolution: o.res, image: o.firstFrameUrl, ...lists, ...(o.aspect && { aspect_ratio: o.aspect }),
+  }];
   if (minimax) return [op, {
     prompt: o.prompt, duration: o.duration, resolution: o.res, start_image: o.firstFrameUrl, end_image: o.lastFrameUrl,
-    ...Object.fromEntries(Object.entries(lists).filter(([, v]) => v.length)), ...(o.aspect && { aspect_ratio: o.aspect }),
+    ...lists, ...(o.aspect && { aspect_ratio: o.aspect }),
   }];
   return [op, {
     prompt: o.prompt, duration: o.duration, resolution: o.res, start_image: o.firstFrameUrl, end_image: o.lastFrameUrl, generate_audio: o.audio,
-    ...Object.fromEntries(Object.entries(lists).filter(([, v]) => v.length)),
-    ...(o.aspect && { ratio: o.aspect }), ...(o.res === '480p' && { draft: true }),
+    ...lists, ...(o.aspect && { ratio: o.aspect }), ...(o.res === '480p' && { draft: true }),
   }];
 }
 
-// The 1080p version of a Seedance 480p take, from the draft task in its sidecar.
+// The same on fal (each endpoint's API tab on fal.ai). Seedance there takes duration as a string and
+// "auto" for adaptive; MiniMax needs a prompt-expansion mode (fal's default).
+function falInput(o, omni, minimax) {
+  const op = opOf(o, omni);
+  const frames = { image_url: o.firstFrameUrl, end_image_url: o.lastFrameUrl };
+  const shape = { duration: o.duration, resolution: o.res, ...(o.aspect && { aspect_ratio: o.aspect }) };
+  if (omni) {
+    if (op === 'video-to-video') return [op, { prompt: o.prompt, video_url: o.videoUrls[0] }];
+    return [op, { prompt: o.prompt, ...shape, ...frames, ...listed({ image_urls: o.imageUrls }) }];
+  }
+  if (minimax) return [op, {
+    prompt: o.prompt, ...shape, ...frames, prompt_expansion_mode: 'balanced',
+    ...listed({ reference_image_urls: o.imageUrls, reference_video_urls: o.videoUrls, reference_audio_urls: o.audioUrls }),
+  }];
+  return [op, {
+    prompt: o.prompt, ...shape, ...frames, duration: o.duration === -1 ? 'auto' : String(o.duration), generate_audio: o.audio,
+    ...(o.aspect && { aspect_ratio: o.aspect === 'adaptive' ? 'auto' : o.aspect }),
+    ...listed({ image_urls: o.imageUrls, video_urls: o.videoUrls, audio_urls: o.audioUrls }), ...(o.res === '480p' && { draft: true }),
+  }];
+}
+
+// The 1080p version of a Seedance 480p take, from the draft task in its sidecar, on the provider that made it.
 async function upgrade(args) {
   const clip = String(args.upgrade);
   const side = findSidecar(clip);
   const gen = side ? JSON.parse(await readFile(side, 'utf8')) : {};
-  if (!gen.draftTask || gen.provider !== 'sunra') die(`${clip} has no draft to upgrade (only 480p takes made on sunra have one): make a fresh 1080p take instead.`);
+  const q = gen.provider;
+  if (!gen.draftTask || !['sunra', 'fal'].includes(q)) die(`${clip} has no draft to upgrade (only 480p takes made on sunra or fal have one): make a fresh 1080p take instead.`);
   if (Date.now() - Date.parse(gen.at) > 7 * 864e5) die(`${clip}'s draft is over 7 days old: make a fresh 1080p take instead.`);
   const out = String(args.out || clip.replace(/(\.[^./]+)?$/, '-1080p.mp4'));
   const { W, keys } = workspaceKeys(out);
   const entry = pickModel({ model: gen.model }, 'video', 'seedance-2.5');
   const { timeout } = runOpts(args, 600);
-  if (!keys.sunra) die(`Add ${W}_SUNRA_API_KEY to .env to upgrade ${clip}.`);
-  const results = [(await sunraJob(`${entry.sunra}/draft-to-video`, { draft_task_id: gen.draftTask, output_format: 'mp4' }, timeout)).video.url];
+  if (!keys[q]) die(`Add ${W}_${q === 'fal' ? 'FAL_KEY' : 'SUNRA_API_KEY'} to .env to upgrade ${clip}.`);
+  const input = q === 'fal' ? { draft_id: gen.draftTask, resolution: '1080p' } : { draft_task_id: gen.draftTask, output_format: 'mp4' };
+  const results = [(await queueJob(q, entry, 'draft-to-video', input, timeout)).video.url];
   const saved = await saveResults(results, out, { fallbackExt: 'mp4' });
   await writeSidecars(saved, { ...gen, params: { ...gen.params, resolution: '1080p' }, each: [{ upgradedFrom: brandRel(clip) }] });
 }
@@ -122,7 +160,7 @@ async function main() {
   if (!prompt) die('prompt is empty');
 
   const entry = pickModel(args, 'video', 'seedance-2.5');
-  const shape = entry.shape || entry.name, omni = shape === OMNI, minimax = shape === MINIMAX, L = LIMITS[shape];
+  const shape = entry.shape || entry.name, omni = shape === OMNI, minimax = shape === MINIMAX, heygen = shape === HEYGEN, L = LIMITS[shape];
   const firstFrame = args['first-frame'] ? String(args['first-frame']) : undefined;
   const lastFrame = args['last-frame'] ? String(args['last-frame']) : undefined;
   const frames = !!(firstFrame || lastFrame);
@@ -139,6 +177,7 @@ async function main() {
 
   if (frames && refs) die('A clip takes --first-frame/--last-frame OR --image/--video/--audio references, not both.');
   if (lastFrame && !firstFrame) die('--last-frame needs --first-frame.');
+  if (lastFrame && heygen) die(`${entry.name} takes no --last-frame.`);
   for (const k of ['image', 'video', 'audio']) if (args[k].length > L[`${k}s`]) die(`${entry.name} takes ${L[`${k}s`] ? `at most ${L[`${k}s`]}` : 'no'} --${k} references.`);
   if (args.audio.length && !args.image.length && !args.video.length) die('--audio references need an --image or --video reference too.');
   if (args['no-audio'] && !L.audioSwitch) die(`${entry.name} always adds sound: mute it in the edit.`);
@@ -157,14 +196,20 @@ async function main() {
   const base = { prompt, aspect, duration, audio, refs, res: L.res[resolution] };
   let each = []; // per saved file: its draft task, for --upgrade
 
-  async function runSunra() {
+  // On sunra or fal (q): refs hosted there, then one job per take.
+  async function runQueue(q) {
+    const fal = q === 'fal', upload = fal ? falUpload : sunraUpload;
+    if (fal && omni && args.video.length && args.image.length) throw blocked("omni on fal edits a --video with no --image.");
+    const ext = (p) => String(p).split('?')[0].split('.').pop().toLowerCase();
+    if (fal && !omni && !minimax && [...args.video.filter((p) => !['mp4', 'mov'].includes(ext(p))), ...args.audio.filter((p) => !['mp3', 'wav'].includes(ext(p)))].length)
+      throw blocked('seedance-2.5 on fal takes mp4/mov --video and mp3/wav --audio references only.');
     const o = {
-      ...base, imageUrls: await uploadAll(args.image), videoUrls: await uploadAll(args.video), audioUrls: await uploadAll(args.audio),
-      firstFrameUrl: firstFrame && await sunraUpload(firstFrame), lastFrameUrl: lastFrame && await sunraUpload(lastFrame),
+      ...base, imageUrls: await uploadAll(args.image, upload), videoUrls: await uploadAll(args.video, upload), audioUrls: await uploadAll(args.audio, upload),
+      firstFrameUrl: firstFrame && await upload(firstFrame), lastFrameUrl: lastFrame && await upload(lastFrame),
     };
-    const [op, req] = sunraInput(o, omni, minimax);
-    const takes = await times(num, () => sunraJob(`${entry.sunra}/${op}`, req, timeout));
-    if (req.draft) each = takes.map((t) => ({ draftTask: t.draft_task_id }));
+    const [op, req] = (fal ? falInput : sunraInput)(o, omni, minimax, heygen);
+    const takes = await times(num, () => queueJob(q, entry, op, req, timeout));
+    if (req.draft) each = takes.map((t) => ({ draftTask: fal ? t.draft_id : t.draft_task_id }));
     return takes.map((t) => t.video.url);
   }
 
@@ -199,7 +244,7 @@ async function main() {
     });
   }
 
-  const { results, provider } = await runProviders({ entry, provider: args.provider, ws: W, sunra: runSunra, gateway: runGateway });
+  const { results, provider } = await runProviders({ entry, provider: args.provider, ws: W, sunra: () => runQueue('sunra'), fal: () => runQueue('fal'), gateway: runGateway });
   const saved = await saveResults(results, args.out, { fallbackExt: 'mp4' });
   const refList = [['first-frame', firstFrame], ['last-frame', lastFrame], ...['image', 'video', 'audio'].flatMap((k) => args[k].map((p) => [k, p]))];
   await writeSidecars(saved, {

@@ -112,6 +112,32 @@ export function useStored(key, initial) {
   return [value, set];
 }
 
+// A map remembered in this browser (localStorage, as JSON, under `name`), its `max` latest keys, shared by every tab:
+// changes are merged into what is stored when they're written, at a quiet moment (or the page closing), so a scroll
+// doesn't write every frame. Empty on the server: read it after mount.
+export function storedMap(name, max = 200) {
+  const dirty = new Map();
+  let timer = 0, hooked = false;
+  const read = () => { try { return new Map(JSON.parse(localStorage.getItem(name)) || []); } catch { return new Map(); } };
+  const save = () => {
+    clearTimeout(timer);
+    if (!dirty.size) return;
+    const m = read();
+    for (const [k, v] of dirty) { m.delete(k); m.set(k, v); }
+    dirty.clear();
+    while (m.size > max) m.delete(m.keys().next().value);
+    try { localStorage.setItem(name, JSON.stringify([...m])); } catch {}
+  };
+  return {
+    get: (k) => (typeof window === 'undefined' ? undefined : dirty.has(k) ? dirty.get(k) : read().get(k)),
+    set: (k, v) => {
+      dirty.set(k, v);
+      if (!hooked) { hooked = true; addEventListener('pagehide', save); }
+      clearTimeout(timer); timer = setTimeout(save, 500);
+    },
+  };
+}
+
 // A width dragged on a separator and remembered: [width, dragging, the separator's props]. measure(pointer event) →
 // the new width, clamped by the caller; a double click goes back to initial.
 export function useDragWidth(key, initial, measure) {

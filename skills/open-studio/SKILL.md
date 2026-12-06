@@ -62,7 +62,7 @@ beside you: show a page with the `open_page` tool instead of launching anything.
   - Text Over B-Roll (and the older B-Roll-Text, Stare-Text, Text-Mashup and Voiceoverless-Mashup): Concept · Script · Generations (generated clips and stills, each with Delete, in a masonry; a generation not run yet is
     `clips/plans/<name>.json`, a sidecar's shape plus `out`, shown as a card with its source, settings and prompt until `out`
     exists: its Generate leaves you a comment to run it, one at a time) · Music · Edit
-  - Song: Concept · Lyrics · Song · Look · Storyboard · Clips · Edit
+  - Song: Concept · Lyrics · Song · Look · Storyboard (a swipe strip, a card per line: its takes picked by chips, Take 1, 2… made for the line, Whole 1, 2… for its clip, the one the edit plays ticked; a plan newer than its takes leads, with Generate) · Edit
   - Podcast: Look · Script · Clips · Music · Edit
   - UGC: Profile (only when the ad is for a known creator: `references/profile.md`) · Concept · Script
     · Storyboard · Brief · Footage · Edit

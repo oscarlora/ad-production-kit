@@ -2,7 +2,7 @@
 # edit-song.py — the sung part of an AI song ad's Suno take and its word timings (skills/make-ai-song).
 # Needs ffmpeg.
 #
-#   python3 tools/edit-song.py timing --take music/song-suno.mp3 --lyrics music/lyrics.txt \
+#   python3 tools/edit-song.py timing --take music/song-suno.mp3 --lyrics music/song-suno.mp3.lyrics.txt \
 #       --out music/song-final.mp3 [--outro 5] [--fade 3]
 #     Times the lyrics' words on the take with local Whisper (transcribe-media.mjs --script) and trims it
 #     to its sung part. Writes the song and <out>.timing.json: {offset, duration, lines:[{section,text,start,end,words}]}.

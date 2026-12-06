@@ -104,7 +104,7 @@ Every workflow starts by loading the brand context from `inputs/`: `brand.md`, t
 is missing or thin, run **research-brand** first. The session works
 only on its own ads: when a request points at another (its Studio page, its folder, a tool saying another
 session is editing it), name that ad and ask before touching it. Write the ad's record (`outputs/json/<ID>.json`, schema in `tools/record-ad.mjs`) as
-`in-progress`; set `pending-review` when its output lands for the user, and `approved` on their yes. Every ad, video
+`in-progress`; set `pending-review` when its output lands for the user, `approved` on their yes, and `cancelled` only when they say it's dropped. Every ad, video
 too, ends with its Meta copy (**write-meta-copy**) unless the brand's `memory.md` says otherwise.
 Refresh the index (`node tools/record-ad.mjs --index <brand outputs/ dir>`) when a record's status changes.
 From the moment the ad's folder has a script, brief or edit until handoff, keep **edit-video**'s review
@@ -128,11 +128,12 @@ Steps (each owns its procedure and rules):
   `--unlisted-model`, only on the user's yes after telling them. Music runs on Suno and SFX on ElevenLabs. Media
   analysis is yours by default, from what this computer makes of each file (**catalog-media**), or Gemini 3.6 Flash
   when `<WS>_ANALYSIS=gemini`; search vectors (`tools/lib/embed.mjs`), caption word timings (Whisper) and sound labels
-  run on this computer. What sunra rejects before generating falls back, where a tool has it, to the Vercel AI
-  Gateway (`<WS>_AI_GATEWAY_API_KEY`; never suggest it); `--provider` forces one. A workspace's work runs only on its own `<WS>_` keys: when they're out of balance, stop and ask; use or offer
+  run on this computer. What sunra rejects before generating falls back to fal.ai (`<WS>_FAL_KEY`; the same models,
+  not Suno or the media analysis), then, where a tool has it, the Vercel AI Gateway (`<WS>_AI_GATEWAY_API_KEY`; never
+  suggest it); `--provider` forces one. A workspace's work runs only on its own `<WS>_` keys: when they're out of balance, stop and ask; use or offer
   another workspace's key only when the user asks for it (the Shared library has no keys: `ADPK_KEYS_FROM=<WS>` names who pays).
 - **Video: render at the tool's default tier, never upscale.** Video runs on Seedance 2.5 (MiniMax H3 Max,
-  sunra only, for flat 2D drawn scenes), and on Gemini Omni 1.2 Flash to rework a video (its 720p takes are final). Seedance drafts at 480p; after approval, and only when the user asks, make the 1080p version of that same take (`generate-video.mjs --upgrade <clip>`, within 7 days),
+  sunra only, for flat 2D drawn scenes; HeyGen Video 1, sunra only), and on Gemini Omni 1.2 Flash to rework a video (its 720p takes are final). Seedance drafts at 480p; after approval, and only when the user asks, make the 1080p version of that same take (`generate-video.mjs --upgrade <clip>`, within 7 days),
   or a fresh 720p take. Before choosing, tell them the difference in plain words: 720p usually does
   the job at well under half the price but is a new take, so it can come out slightly different;
   1080p keeps the approved take exactly. Never enlarge or upscale a take, or use it as a reference.

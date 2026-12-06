@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// generate-voice.mjs — generate voiceovers on sunra.ai (models: tools/lib/providers.mjs MODELS).
+// generate-voice.mjs — generate voiceovers on sunra.ai, or fal.ai as the fallback (models: tools/lib/providers.mjs MODELS).
 // Each saved file gets a gen/<stem>.gen.json sidecar.
 
 import { readFile } from 'node:fs/promises';
@@ -7,10 +7,10 @@ import { resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { die, parseArgs, usage } from './lib/catalog.mjs';
 import {
-  envHelp, errorText, fetchResult, pickModel, runHelp, runOpts, runProviders, saveResults, sunraJob, times, workspaceKeys, writeSidecars,
+  envHelp, errorText, fetchResult, pickModel, queueJob, runHelp, runOpts, runProviders, saveResults, times, workspaceKeys, writeSidecars,
 } from './lib/providers.mjs';
 
-// The voices sunra's Gemini TTS takes.
+// The voices Gemini TTS takes (sunra and fal alike).
 const VOICES = ['Zephyr', 'Puck', 'Charon', 'Kore', 'Fenrir', 'Leda', 'Orus', 'Aoede', 'Callirrhoe', 'Autonoe', 'Enceladus', 'Iapetus',
   'Umbriel', 'Algieba', 'Despina', 'Erinome', 'Algenib', 'Rasalgethi', 'Laomedeia', 'Achernar', 'Alnilam', 'Schedar', 'Gacrux', 'Pulcherrima',
   'Achird', 'Zubenelgenubi', 'Vindemiatrix', 'Sadachbia', 'Sadaltager', 'Sulafat'];
@@ -32,7 +32,7 @@ Optional:
 ${[0, 6, 12, 18, 24].map((i) => `                           ${VOICES.slice(i, i + 6).join(', ')}`).join('\n')}
   --voices-file <path>     Each character once (format below)
   --format <ext>           mp3 (default) | wav
-${runHelp(600, { providers: 'No AI Gateway here: sunra only' })}
+${runHelp(600, { providers: 'fal.ai carries it too; no AI Gateway here' })}
 
 Lines may carry Gemini tone tags in angle brackets (<laugh>, <sigh>, <short pause>, <whispers>, ...).
 
@@ -115,16 +115,23 @@ async function main() {
   if (odd.length) die(`no voice ${odd.join(', ')}: pick from --help.`);
   const chars = turns.reduce((n, t) => n + t.text.length, 0);
   if (chars > 5000) die(`the script is ${chars} characters; the limit is 5,000.`);
-  // One speaker: text-to-speech; two: text-to-dialogue, a turn per line.
+  // One speaker: text-to-speech; two: text-to-dialogue, a turn per line. fal takes both on one endpoint.
   const style = (label) => characters[label]?.description || undefined;
-  const [op, body] = speakers.length === 1
-    ? ['text-to-speech', { text: turns.map((t) => t.text).join('\n'), voice: voiceOf(speakers[0]), style: style(speakers[0]) }]
-    : ['text-to-dialogue', { inputs: turns.map((t) => ({ text: t.text, voice: voiceOf(t.label), style: style(t.label) })) }];
-  const sunra = async () => {
-    console.error(`sunra     ${entry.sunra}/${op}  voices=${speakers.map(voiceOf).join(',')}  turns=${turns.length}`);
-    return Promise.all((await times(num, () => sunraJob(`${entry.sunra}/${op}`, body, timeout))).map((o) => fetchAudio(o.audio.url)));
+  const text = turns.map((t) => t.text).join('\n'), voice = voiceOf(speakers[0]);
+  const op = speakers.length === 1 ? 'text-to-speech' : 'text-to-dialogue';
+  const body = {
+    sunra: speakers.length === 1 ? { text, voice, style: style(speakers[0]) }
+      : { inputs: turns.map((t) => ({ text: t.text, voice: voiceOf(t.label), style: style(t.label) })) },
+    fal: speakers.length === 1 ? { prompt: text, voice, style_instructions: style(speakers[0]) } : {
+      speakers: speakers.map((label) => ({ speaker_id: label, voice: voiceOf(label) })),
+      turns: turns.map((t) => ({ speaker_id: t.label, text: t.text, style_instructions: style(t.label) })),
+    },
   };
-  const { results, provider } = await runProviders({ entry, provider: args.provider, ws: W, sunra });
+  const run = (q) => async () => {
+    console.error(`${q.padEnd(9)} ${op}  voices=${speakers.map(voiceOf).join(',')}  turns=${turns.length}`);
+    return Promise.all((await times(num, () => queueJob(q, entry, op, body[q], timeout))).map((o) => fetchAudio(o.audio.url)));
+  };
+  const { results, provider } = await runProviders({ entry, provider: args.provider, ws: W, sunra: run('sunra'), fal: run('fal') });
   const saved = await saveResults(results, args.out, { fallbackExt: format });
   await writeSidecars(saved, {
     tool: 'generate-voice', model: entry.name, provider, prompt: scriptText.trim(),

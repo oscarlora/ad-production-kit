@@ -82,7 +82,7 @@ For talking-head or UGC footage, settle this first:
 ## What to reach for
 
 Work in this order, since each step shifts the timing of the ones after it: clips and fixes,
-`tighten`, speed (UGC speech plays at 1.2×, every time on the timeline rescaled with it), overlays
+`tighten`, speed (UGC speech plays at 1.2×, every time on the timeline rescaled with it; judge it by her movement too, since a close-up shows speed more than a wide shot, so a stretch can run slower than the rest), overlays
 and zooms, sound effects. A hook version (`edit-v2.json`…) owns its hook clips: copy V1's opening
 settings into it (the push-out, the whoosh's trim, the hook text's position) and recheck after each
 change to V1's. A version spliced from stretches (`recut`, or a line inserted from a raw take) gets its
@@ -94,21 +94,23 @@ across each join.
   a line) from every track and closes the gap, captions and keyframes included; `move` puts a line
   (every track's layers over it) at another cut, to reorder lines. For a real speaker
   (UGC, talking head), `tighten` takes out every breath, lead-in and pause by waveform, guarded by the
-  words; run it once the takes are placed, and again after any retake. Then find the pauses it left, again after any take swap or speed change: transcribe the `audio` mix (music muted), read it for a phrase said twice (two tries both kept), and take every gap over ~0.25 s between words (a loudness threshold misses pauses filled with a breath or room tone), bound each by where her speech stops and restarts (10 ms loudness steps), and `cut` each to ~0.12 s. A soft last sound (the "ss" of "moodiness", the "n" of "iron") can fall outside a line's end: check every cut's tail, high-passed (~3 kHz) for an s and full band for an n or m, and extend to keep it. A join between two tries starts on the new try's first word: settle every `check` "cuts into sound" by transcribing the mix across it (`audio --from --to --transcribe`), never by assuming, since a stray syllable of the other try ("…dy it took") reads as a bad take. To drop a word mid-line, cut from
+  words; run it once the takes are placed, and again after any retake. Then find the pauses it left, again after any take swap or speed change: transcribe the `audio` mix (music muted), read it for a phrase said twice (two tries both kept), and take every gap over ~0.25 s between words (a loudness threshold misses pauses filled with a breath or room tone), bound each by where her speech stops and restarts (10 ms loudness steps), and `cut` each to ~0.12 s. A quiet stretch inside a word (the closed lips of the "p" in "improve") is not a pause: after the cuts, transcribe the whole mix and undo any cut that lost or split a word. A soft last sound (the "ss" of "moodiness", the "n" of "iron") can fall outside a line's end: check every cut's tail, high-passed (~3 kHz) for an s and full band for an n or m, and extend to keep it. A join between two tries starts on the new try's first word: settle every `check` "cuts into sound" by transcribing the mix across it (`audio --from --to --transcribe`), never by assuming, since a stray syllable of the other try ("…dy it took") reads as a bad take. To drop a word mid-line, cut from
   the quiet after the word before it to the closed mouth just before the next word's release (10 ms loudness
   steps show both), never inside sounds that run together, and from a take where the word stands apart if
-  one has it; keep both sides in the same take, check by ear, and punch in ~1.2× at the cut, since a smaller
-  step reads as a jump.
+  one has it; keep both sides in the same take, and check by ear. When two tries run together with no quiet between them, keep the take as said: a repeated word reads natural, a garbled join doesn't. Across any join, match the two words' loudness by turning the louder one down, and never leave a gap of digital silence (her room tone carries through). A wrong number is fixed the same way, by
+  cutting its extra syllable ("sixty-three" → "sixty"), never by muting the rest of the line. Punch in ~1.2× at
+  the cut only when the jump shows (a smaller step reads as a jump); when it barely does, a push reads as a mistake.
 - **B-roll** — never a flash of the talking head under ~0.7 s between two B-roll shots (extend the
   B-roll instead), and a B-roll shot or photo ends exactly on the cut it meets, never a frame early, no jump cut inside a B-roll shot under ~0.8 s, and no one in it visibly talking
   for long (a beat of product in use is fine). A B-roll shot holds ~1.5 s or more (shorter shows
   nothing; run it on over the next phrase), and a shot of an action shows it land (the capsules in
-  her hand, not the bottle tipping). Slow a shot down to use only the moment that fits. A take starts on its action, never on the lead-in (an empty frame before she walks in, a blank look, eyes off camera): pick each shot's `in` from a sheet across the whole clip, never a guessed offset, and check its first second on a sheet. Wherever the speaker looks off camera mid-line (reading her script), cover it with B-roll: check every second she's on screen on a sheet (~0.3 s steps). Under an off-camera voice's line, her
+  her hand, not the bottle tipping). Slow a shot down (to ~0.8×, no slower: below that it drags) to use only the moment that fits, ending before she lowers the prop or reaches for the camera. A take starts on its action, never on the lead-in (an empty frame before she walks in, a blank look, eyes off camera): pick each shot's `in` from a sheet across the whole clip, never a guessed offset, and check its first second on a sheet. Wherever the speaker looks off camera mid-line (reading her script), cover it with B-roll: check every second she's on screen on a sheet (~0.3 s steps). Under an off-camera voice's line, her
   own shot runs on, muted (still listening, or holding the gesture she ended on), and she answers ~0.2 s after it ends; a
   reaction lifted from another moment (a laugh) reads staged. A shot
-  goes where its action happens in the story (her bag of bottles as she reaches into it), and every shot
+  goes where its action happens in the story (her bag of bottles as she reaches into it); when she starts on camera an action a B-roll shot shows close up (knocking a bottle over, sweeping bottles into a bag), cut on that action, the B-roll picking up the same moment, so the move carries across the cut (never the setup). Every shot
   shows what its line says: one placed only to fill or to cover (an eye dip) that the words don't name
-  stays out, and she stays on screen. No shot appears twice in an ad, an edited or generated variant of it included. Under a speaker, B-roll plays muted (`mute`): her voice and the music carry the sound. Stock that
+  stays out, and she stays on screen. The product's own shots (the jar held up) start at the line that
+  names it, never while she's still on the problem: shown earlier, it sells before the story earns it. No shot appears twice in an ad, an edited or generated variant of it included. Under a speaker, B-roll plays muted (`mute`): her voice and the music carry the sound. Stock that
   illustrates a line can take the top half (`w` 1080, `h` 960, `y` 480, `feather: { bottom: 160 }` so it fades
   into her) while the speaker's clip moves down to the bottom half (`y` keyframed, held), for that line only.
   A retention edit mixes all three across the ad: full-screen B-roll, top-half B-roll over her, and overlays on her. A static stretch (the product held up to the
@@ -127,7 +129,7 @@ across each join.
 - **Zooms** — plan them all before keyframing any: list the sentences and key phrases with their times, then give
   a move only to a sentence it reinforces (a hook or reveal building curiosity, a resolve, a punchline);
   most hold still at the clip's framing, stepped between ~1.0 and ~1.1 at each cut so a jump cut reads
-  as a cut. Set moves on the track's `transform` so a cut inside the sentence keeps one running
+  as a cut (the step on the cut's own frame, never on a word after it). Set moves on the track's `transform` so a cut inside the sentence keeps one running
   (a move never changes mid-sentence). Vary type and depth (1.1–1.3): a hard punch (a set scale from
   the sentence's first frame), a slow push-in (~1.06–1.1 across the sentence, eased `ease`; suits a
   question that builds tension), or a fast push on the start of a key *phrase* of 2–5 words, over
@@ -146,22 +148,32 @@ across each join.
   identical push on every image. A keyframe's easing sits on the keyframe that starts its segment.
 - **Tracking** — a zoom or overlay on something that moves (a label, a jar, a hand) follows it
   frame by frame: `track --clip <name> --at <t> --box x,y,w,h`, with `--follow` for the overlays and
-  `--zoom` to zoom the clip onto it.
+  `--zoom` to zoom the clip onto it. It follows the first clip with that name: give each cut of a take its own
+  name (`Body1 · 2`) before tracking inside it.
 - **Hiding** — a competitor's name on screen (a label, a logo) gets a `hide` clip per object (soft
-  pixelation, so it still reads as a bottle; `style: "blur"` when asked), on a track above the footage
+  pixelation, `cell` ~7, so it still reads as a bottle; `style: "blur"` when asked), on a track above the footage
   and below the text, following the object with `track --follow`. Where the tracker loses it (a hand
-  over it), keyframe the box by hand; check every shot it's in on a `frames` sheet, hooks included.
+  over it), keyframe the box by hand; check every shot it's in on a `frames` sheet, hooks included. One
+  box over a still cluster can't follow a bottle she lifts: each lifted one gets its own, tracked.
+- **Replacing a screen** (a tablet or phone showing the wrong page) — the ad's own `fx.js` layer pinned to
+  the screen's four corners in perspective, from zoomed full-size frames (rough corners show), confirmed
+  frame by frame (a screen that looks still drifts, and footage can jump), each edge pushed ~5 px under the
+  bezel so no sliver of the old page shows. A hand crossing it: a muted copy of her clip on top with a matte
+  of only what covers the screen (each frame against a clean plate of the screen, skin only). `cut` plays a
+  muted copy through and moves keyframes it doesn't know: after a cut, split the copy by hand and recheck
+  the layer's corners.
 - **Open and close on a move** — open on a fast push-out (1.2 → 1.0 in ~0.2 s, `ease`), its fastest
   moment on the whoosh's peak; close on a fast zoom (~3×, `track --zoom`) onto the product after the
-  last word, centered and above the badge, the offer coming in once the zoom clears the face.
-- **Color** — `match` grades every clip toward the median look (`--ref` toward one clip); `grade`
+  last word, centered and above the badge, the offer coming in once the zoom clears the face.- **Color** — `match` grades every clip toward the median look (`--ref` toward one clip); `grade`
   takes exposure, contrast, saturation, temperature, grain, vignette, each keyframable.
 - **Sound** — you choose it: music (**add-music**) and effects (**generate-sfx**); reference a shared
   library file in place (`../../../../Shared/Library/inputs/media/<file>`). An effect earns its place by marking something (a
   move, a reveal, a list item) on a line that is a joke or a hit, never as decoration or on a calm line, and goes when what it marks goes or moves (`check` flags one left
   marking nothing). Time each effect from its peak (**generate-sfx**, Place). The music sits at one
   flat level (**add-music**); `moves` lists where the picture moves, for effects on actions.
-  A noisy or mumbled voice: **generate-voice** (`isolate`, `patch`). A patched or cloned line sits in the edit dry
+  A noisy or mumbled voice: **generate-voice** (`isolate`, `patch`). Footage shot in several rooms runs every clip,
+  each version's hook included, through the same voice fix before the edit (`enhance`, or `isolate`; the workspace's
+  call), then each shot's level is matched to the rest. A patched or cloned line sits in the edit dry
   and is matched there: `voice-match --clip <it> --ref <the speaker's own take>` writes its eq, compression, room
   echo and volume until each band is within ~2 dB, and a looped `audio` clip of the take's room tone (a pause in it)
   runs quietly under it. With no music (ASMR), every
@@ -171,7 +183,9 @@ across each join.
 - **Proof visuals** — big and high-contrast, with a thin `border`, cutting in. A review shows as one card, the
   photo on the left and the words on the right, both one person's own (a store's results section; never a drawing, or
   someone else's photo beside a review). A diagram that explains (where fat sits) goes full screen with its point
-  above it as "X = Y". Something she names that has footage (the capsules, an ingredient's source) plays as full-screen
+  above it as "X = Y"; a line on how something works (X runs on Y) gets a full-screen motion graphic of a visual analogy a
+  child would get (one battery powering what she names), minimal: dark background, one accent, thin lines, smooth fades,
+  timed to her words, no sound effects. Something she names that has footage (the capsules, an ingredient's source) plays as full-screen
   B-roll, not an overlay.
 - **Text** — hook, lists and end card as `text` / `rect` / `image` clips. Text overlays cut in, no entrance animation, unless the user asks. Everything sits where both
   feeds show it: inside the 4:5 crop (y 285–1635 on 1920) and above the Reels UI, which covers the
@@ -190,7 +204,7 @@ across each join.
   overlap it when it can't be cleared. Other on-screen text replaces the captions for its whole
   sentence (**caption-video**, Hook); when that text is shortened or moved, the captions come back for what it no longer covers. Break text into lines by hand (`\n`) on its spoken beats, one phrase
   per line ("Spent more on supplements / than your car insurance? / You need to hear this" is three), the lines of
-  similar length and never one word alone on a line. When the speaker lists things, stack them: one line per item with an
+  similar length and never one word alone on a line, and never a dot (·) between phrases. When the speaker lists things, stack them: one line per item with an
   emoji (a person in it matches the viewer: a woman for a women's ad), in on its word with a soft ding, held to the cut. Small print
   (a results disclaimer: small white text, no outline, opacity 0.7, a light shadow) sits at the very bottom edge, the one thing allowed outside the safe zone, and shows only beside the claim it covers, never in the hook, and none in a
   first-person story. Text marks facts, lists and proof; the speaker's own experience ("my skin hasn't

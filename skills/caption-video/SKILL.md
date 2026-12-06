@@ -38,7 +38,8 @@ Then fix by hand:
 
 ## 3. Style
 
-Two styles, lower-center (center `y` about 1150 on 1920); deviate only with a reason. Any Google font by
+Two styles, lower-center (center `y` about 1150 on 1920; about 1460 for the whole ad when the footage holds
+the product up at chest height, so they clear its label); deviate only with a reason. Any Google font by
 name (`Archivo Black` for a heavier look).
 - **Outlined** (the default): Inter 700, white, black `stroke` with `strokeWidth` 5, a soft shadow.
 - **Boxed** (Instagram's own text style): Inter 700 at 50, `#111111` on

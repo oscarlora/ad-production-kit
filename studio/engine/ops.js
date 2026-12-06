@@ -392,33 +392,6 @@ export function lineText(doc, ref, text) {
   l.words = ws.map((w) => [w, r3(t), r3(t += (span * w.length) / total)]);
 }
 
-// A text clip at t (3 s, inside the edit, which ends at `until`), styled and placed like the text nearest in time, on
-// that text's track when it is free then (else a new top track). → its ref.
-// A shape (kind 'rect') the same way: on the track of the nearest shape, else a new one just under the top text track,
-// so text draws over it; it takes that shape's look.
-export function addText(doc, t, until, kind = 'text') {
-  t = Math.max(0, Math.min(t, until - 3));
-  const own = (doc.tracks ||= []).flatMap((tr, ti) => (tr.clips || []).filter((c) => clipType(c) === kind).map((c) => ({ c, ti })));
-  const near = own.sort((a, b) => Math.abs((a.c.at ?? 0) - t) - Math.abs((b.c.at ?? 0) - t))[0];
-  const top = kind === 'rect' ? doc.tracks.findIndex((tr) => (tr.clips || []).some((c) => clipType(c) === 'text')) + 1 : 0;
-  if (!near) doc.tracks.splice(top, 0, { name: kind === 'rect' ? 'Shape' : 'Text', clips: [] });
-  const keys = kind === 'rect' ? ['color', 'w', 'h', 'radius', 'border', 'shadow', 'opacity', 'x', 'y', 'enter', 'exit'] : ['style', 'x', 'y', 'enter', 'exit'];
-  const like = near ? structuredClone(Object.fromEntries(keys.filter((k) => near.c[k] != null && !Array.isArray(near.c[k])).map((k) => [k, near.c[k]]))) : {};
-  const [W] = doc.size || [1080, 1920], first = kind === 'rect' ? { color: '#FFFFFF', w: Math.round(W * 0.6), h: Math.round(W * 0.2), radius: 24 } : { text: 'Text' };
-  const ti = near?.ti ?? top, clips = doc.tracks[ti].clips ||= [];
-  clips.push({ type: kind, ...first, at: r3(t), end: r3(Math.min(t + 3, until)), ...like });
-  const ref = [ti, clips.length - 1];
-  if (!clear(doc, [clips.at(-1)], 0)) return ref;
-  if (kind !== 'rect') return toTrack(doc, ref, '');
-  // over another shape then: on a new shape track just above that one, still under the text
-  const base = doc.tracks[ti].name.replace(/ \d+$/, ''), taken = new Set(doc.tracks.map((x) => x.name));
-  let n = 2;
-  while (taken.has(`${base} ${n}`)) n++;
-  const [c] = clips.splice(-1, 1);
-  doc.tracks.splice(ti, 0, { name: `${base} ${n}`, ...(doc.tracks[ti].group && { group: doc.tracks[ti].group }), clips: [c] });
-  return [ti, 0];
-}
-
 // A library file added at t: on the first track of its kind (pictures: videos and images; sounds) free there for its
 // length (an image's 3s; ending by `until`, the edit's end, when it starts before it), else on a new track above the
 // other pictures or under everything. → its ref.

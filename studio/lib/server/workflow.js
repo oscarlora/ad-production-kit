@@ -192,8 +192,8 @@ function shotsWithMedia(brandDirAbs, folder, sb, files) {
 // ticks?: { <check>: bool }, decision? } } }, paths relative to the ad folder. checks are the AI's verdicts (the file
 // name's is worked out here); ticks are the user's (set in Studio, or by the agent on their comment), and a check
 // without one follows the AI's verdict. A scene with every check ticked is approved, unless the user called a reshoot (decision: 'reshoot').
-// Rows follow the brief's scene tables (LINES TO CAMERA or VOICE OVER, B-ROLL); a scene the brief lacks comes last, marked extra.
-const SCENE_TABLES = /^(lines to camera|voice ?over|hooks|script|b-?roll)/i;
+// Rows follow the brief's scene tables (LINES TO CAMERA or VOICE OVER, B-ROLL, any "… SCENES"); a scene the brief lacks comes last, marked extra.
+const SCENE_TABLES = /^(lines to camera|voice ?over|hooks|script|b-?roll)|scenes$/i;
 const baseName = (rel) => rel.split('/').pop();
 const sceneKey = (s) => String(s).replace(/\*\*/g, '').trim().toLowerCase().replace(/\s+/g, ' ');
 const nameKey = (s) => String(s).toLowerCase().replace(/[^a-z0-9]/g, '');
@@ -257,7 +257,7 @@ const PLAN = /^clips\/plans\/[^/]+\.json$/;
 const EXPORTED = any(ROOT_VIDEO, under('final', 'video')); // edit-video exports to final/
 // Each step lists the files that evidence it (and optionally record fields); optional steps show only when they have files.
 // A step with a section shows those sections of the newest root .md (the brief); pick narrows them to matching blocks, cols to matching table columns;
-// whole shows a brief without that section in full (older ads).
+// whole shows a brief with neither that section nor a concept section in full (older ads).
 // Every ad's brief opens with its concept section (block format: open-studio).
 const CONCEPT = { key: 'concept', label: 'Concept', section: /^concept/i, pick: /^(\*\*(Product|Persona|Angle|Message|For|Format|Style|Cast|Concept Overview|Reference|Why this \w+)(:|\*\*$))/ };
 const SCRIPT_TABLE = { section: /^(lines to camera|voice ?over|hooks|script)/i, pick: /^\|/ };
@@ -280,6 +280,41 @@ function promptPanel(g, brandDirAbs) {
   };
 }
 
+// A song ad's Storyboard (make-ai-song): a card per line of the brief's STORYBOARD table with its takes, newest first:
+// those made for the line (clips/clip-NN-sLL[-x].*, LL its #), its clip's whole takes (clips/clip-NN[-x].*) and the file
+// the edit plays at the line's middle (used); its newest plan (clips/plans/<same name>.json) not made yet; and its stills,
+// the images such plans made (their out).
+const CLIP_FILE = /^clips\/(plans\/)?clip-0*(\d+)(?:-s0*(\d+))?(?:-[^/.]+)?\.(json|mp4|mov|m4v|webm)$/i;
+function lineCards(brandDirAbs, files) {
+  const brief = files.filter(ROOT_MD).pop();
+  const md = brief ? readText(brandDirAbs, brief.p) : '';
+  const [head = [], ...body] = (md.split(/^#+\s*storyboard\s*$/im)[1] || '').split(/^#/m)[0].split(/\r?\n/)
+    .filter((l) => /^\s*\|/.test(l)).map(tableCells).filter((c) => !isSeparator(c));
+  const col = (h) => head.findIndex((x) => x.toLowerCase() === h);
+  const [clip, n, time, line, feeling, setting, who, see] = ['clip', '#', 'time', 'line', 'feeling', 'setting', 'who', 'what we see'].map(col);
+  const edit = files.find((f) => f.rel === 'edit.json'), video = edit && readJson(join(brandDirAbs, edit.p), null)?.tracks?.find((t) => t.name === 'Video')?.clips || [];
+  const byRel = new Map(files.map((f) => [f.rel, f]));
+  const cards = body.filter((r) => Number(r[clip])).map((r) => {
+    const [from, to] = String(r[time] || '').split(/[–-]/).map(Number), mid = (from + to) / 2;
+    return { n: r[n] || '', clip: Number(r[clip]), plan: null, takes: [], stills: [], used: video.find((c) => c.at <= mid && c.end > mid)?.src || null,
+      shot: { n: r[n] || '', time: r[time] || '', line: r[line] || '', feeling: r[feeling] || '', setting: r[setting] || '', who: r[who] || '', see: r[see] || '' } };
+  });
+  if (!cards.length) return null;
+  for (const f of files) {
+    const m = CLIP_FILE.exec(f.rel);
+    if (!m || !!m[1] !== (m[4] === 'json')) continue;
+    const [shown] = present([f], files, brandDirAbs); // a plan whose clip exists drops out, but an image it made is a still
+    const out = !shown && byRel.get(String(readJson(join(brandDirAbs, f.p), null)?.out || '')), still = out?.type === 'image' && present([out], files, brandDirAbs)[0];
+    for (const c of cards) if (c.clip === +m[2] && (!m[3] || m[3] === c.n)) {
+      if (still) c.stills.push(still);
+      else if (shown) m[1] ? (c.plan = !c.plan || shown.v > c.plan.v ? shown : c.plan) : c.takes.push(shown);
+    }
+  }
+  for (const c of cards) if (c.used && byRel.has(c.used) && !c.takes.some((t) => t.name === c.used)) c.takes.push(...present([byRel.get(c.used)], files, brandDirAbs));
+  const newest = (l) => l.sort((a, b) => b.v - a.v);
+  return { lineCards: cards.map((c) => ({ ...c, takes: newest(c.takes), stills: newest(c.stills) })) };
+}
+
 const FAMILIES = {
   image: [ // make-image-ad
     // The brief's PLAN section (make-image-ad); an older ad without one shows its record's prompt instead.
@@ -289,12 +324,11 @@ const FAMILIES = {
     { key: 'final', label: 'Final', files: under('final', 'image'), done: (rec) => rec?.status === 'approved' },
   ],
   song: [ // make-ai-song
-    { key: 'concept', label: 'Concept', files: ROOT_MD },
-    { key: 'lyrics', label: 'Lyrics', files: (f) => /^music\/[^/]*lyrics[^/]*\.txt$/i.test(f.rel) },
+    CONCEPT,
+    { key: 'lyrics', label: 'Lyrics', section: /^lyrics/i, pick: /^\|/ },
     { key: 'song', label: 'Song', files: under('music', 'audio') },
     { key: 'look', label: 'Look', files: under('sheets', 'image') },
-    { key: 'storyboard', label: 'Storyboard', files: any(under('storyboards', 'image'), (f) => f.rel === 'storyboard.md') },
-    { key: 'clips', label: 'Clips', files: under('clips', 'video') },
+    { key: 'storyboard', label: 'Storyboard', panel: (rec, dir, files) => lineCards(dir, files) },
     { key: 'edit', label: 'Edit', files: EXPORTED },
   ],
   voice: [ // Voiceovered Mashup and audio-story ads (generate-voice): the script's Line, then its What we see as the storyboard
@@ -362,7 +396,7 @@ function genericSteps(brandDirAbs, family, files, rec) {
   const steps = [];
   for (const def of defs) {
     const sec = hasSection(blocks, def);
-    const own = [...(sec || (def.whole && brief) ? [brief] : []), ...(def.files ? files.filter(def.files) : [])];
+    const own = [...(sec || (def.whole && brief && !hasSection(blocks, CONCEPT)) ? [brief] : []), ...(def.files ? files.filter(def.files) : [])];
     const fields = own.length ? [] : (def.fields?.(rec) || []).filter(([, v]) => v);
     const extra = def.panel?.(rec, brandDirAbs, files) || (!sec && def.fallback?.(rec, brandDirAbs, files)) || null;
     if (def.optional && !own.length) continue;

@@ -18,7 +18,7 @@ words for this brand and persona, and make it from the brand's footage.
    offer, feature, proof, CTA), its on-screen words, its length, and the music.
 4. **Concepts:** 3, each fitted to the reference's beats (**write-copy**, for every line); the user
    picks one and gives direction. What the reference's footage shows on its own (a cream going on, the
-   skin after) and ours can't (capsules), the text says: beats for how her day, body and mood change.
+   skin after) and ours can't (capsules), the text says: beats for how her day, body and mood change. People and places come from the persona's life, not the reference's (a 50-year-old mom at a holiday dinner, not a 20-something at an arcade), and dates on screen must already be true the day the ad runs.
 5. **Brief:** the CONCEPT section (the targeted awareness stage under Persona), then a beats table:
    `| # | Beat | Text | Tags | Footage |`, the footage a loose shot idea per beat. The user edits it in
    Studio.

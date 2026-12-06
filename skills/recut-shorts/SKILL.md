@@ -22,7 +22,9 @@ Give each a different job and show the plan as a numbered list before building:
 2. **One argument** — one point carried end to end (say, the nutrient gap): the point → the turn →
    product → CTA.
 3. **Results first** — open on the payoff, then reveal the cause: results → the problem → the answer →
-   product → CTA. An answer with no problem before it doesn't follow.
+   product → CTA. An answer with no problem before it doesn't follow. When no spoken line works as a
+   results hook, open silent: the question as hook text over a product-in-use shot ("What happens to your
+   bloating when you take Acme Greens for 4 weeks"), music up, then a hard cut to the results line.
 
 Lines go in any order and can change roles (a CTA's results line as the hook, a hook line as the
 close), as long as each cut reads as one logical story. Each finds a new hook in another line, never
@@ -43,7 +45,9 @@ tell my friends").
   `edit-v3.json`, each built from the source's approved edit:
   `node tools/edit-video.mjs recut <source edit.json> --lines a-b,a-b,… --hook "…" --out <new ad>/edit.json`.
   Its clips (footage referenced in place), pacing, captions, overlays and end card carry over and the
-  music runs under the whole cut, so nothing needs tightening again.
+  music runs under the whole cut, so nothing needs tightening again. Rebuilding a cut the user has
+  edited in Studio (`--force`) carries their changes (hook text, overlays) into the new one.
+  Each stretch ends in the quiet after its last word (a loudness trace): a transcript's word ends run early.
 - **Seams:** where a stretch drops a word, check it by ear (`edit-video.mjs audio --from --to
   --transcribe`) and move the cut until none of the word is left. A stretch that ends on a laugh or
   reaction ends in the quiet right after it (find the dip on a loudness trace): never mid-laugh, never
@@ -57,7 +61,7 @@ tell my friends").
   add them to the first stretch yourself and re-place them for its shot.
 - **Dropped first word:** when a line drops its first word ("But", "Then"), make sure the next word
   survives whole; when the two run together, keep both.
-- **B-roll:** `recut` keeps the source's shots, chosen for the old order, and the tails of shots that ran past a line's edge. Re-pick each cut's B-roll for what its lines now say (the library and the source footage both), and drop any shot fragment under ~0.8 s.
+- **B-roll:** `recut` keeps the source's shots, chosen for the old order, and the tails of shots that ran past a line's edge. Re-pick each cut's B-roll for what its lines now say (the library and the source footage both), give B-roll to the lines the source left on the talking head, and drop any shot fragment under ~0.8 s. Check every shot you keep on a sheet too: the source's own `in` can sit on a setup moment (her adjusting the camera).
 - **Text:** the edit-video text rules still apply. A graphic in the hook stretch that
   builds on an earlier line now coming later (blocks stacked a line before) comes out, with its sound.
 

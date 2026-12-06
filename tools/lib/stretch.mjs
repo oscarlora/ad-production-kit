@@ -29,5 +29,5 @@ export const stretched = (abs, rate) => cachedFile(abs, tempoOpts(rate), (tmp) =
   const p = ffprobeJson(abs);
   if (p.streams && !p.streams.some((s) => s.codec_type === 'audio'))
     return runAsync('ffmpeg', ['-v', 'error', '-y', '-f', 'lavfi', '-i', 'anullsrc=r=48000:cl=mono', '-t', String((+p.format?.duration || 1) / rate), tmp]);
-  return runAsync('ffmpeg', ['-v', 'error', '-y', '-copyts', '-i', abs, '-vn', '-af', `aresample=async=1:first_pts=0,${atempo(rate)}`, tmp]);
+  return runAsync('ffmpeg', ['-v', 'error', '-y', '-copyts', '-i', abs, '-map', '0:a:0', '-af', `aresample=async=1:first_pts=0,${atempo(rate)}`, tmp]);
 });

@@ -70,11 +70,12 @@ delivery comes out about 20% slower than the words per second asked; ask faster,
 `tools/fix-voice.mjs` (`--help`) fixes a real speaker's voice. `isolate`, `clone` and `patch` need `<WS>_ELEVENLABS_API_KEY`;
 ask for it only when this fix comes up (they paste it into `.env`):
 
-- **`isolate`** only when background noise gets in the way of the speech: the isolated voice with
+- **`isolate`** when background noise gets in the way of the speech, or the mic sounds poor (when takes still sound different after it, compare the files first: a re-exported copy has lower-bitrate mono audio; a clean take can drop the bed): the isolated voice with
   the original 18 dB under it, EQ'd and leveled per clip (ffmpeg's `afftdn` and RNNoise sound watery or
   miss music and other voices). Works on a whole finished video too: `isolate <final>.mp4 --out <dir> --remux --lufs -14` writes
   `<dir>/<name>.mp4` with the video stream copied. No key: use `enhance`.
-- **`enhance`** for a "pro mic" sound, and the no-key path: **Resemble Enhance** runs on this
+- **`enhance`** only when there's no ElevenLabs key: on a creator's phone footage it can sound processed and
+  worse than the original. The no-key path: **Resemble Enhance** runs on this
   computer (free, nothing uploaded, Mac and Windows, Python 3.10/3.11), denoises, removes room tone and
   rebuilds a full-band voice, leveled to `--lufs` (-14 default). `enhance <final>.mp4 --out <dir> --remux`
   writes `<dir>/<name>.mp4` with the video stream copied. Heavy (~2x real time on 8 CPU cores): run it

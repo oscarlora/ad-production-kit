@@ -311,12 +311,18 @@ function lineBoxes(ctx, widths, y0, lh, padY, radius) {
   ctx.closePath();
 }
 
+// The first k letters of s (all of it when k is unset).
+const typed = (s, k) => (k ? [...s].slice(0, k).join('') : s);
+
 function drawTextBlock(ctx, tokens, st, px, color, bg) {
   ctx.font = fontOf(st);
   ctx.textAlign = 'left';
   ctx.textBaseline = 'middle';
-  const space = ctx.measureText(' ').width;
+  if (st.letterSpacing) ctx.letterSpacing = `${st.letterSpacing}px`; // measured as glyphs() draws them
+  // An outline shows half its width past each word's edge, so it would eat the space between words.
+  const space = ctx.measureText(' ').width + (st.stroke && st.strokeWidth ? st.strokeWidth : 0);
   for (const tk of tokens) tk.w = ctx.measureText(cased(tk.s, st)).width; // at scale 1: a word growing never reflows the lines
+  ctx.letterSpacing = '0px';
   const lh = st.size * (st.lineHeight || 1.15);
   const laid = rows(tokens, st.maxWidth || 960, space);
   const top = st.anchor === 'top' ? lh / 2 : (-(laid.length - 1) * lh) / 2;
@@ -325,7 +331,18 @@ function drawTextBlock(ctx, tokens, st, px, color, bg) {
     ctx.globalAlpha *= bg.opacity ?? 1;
     ctx.fillStyle = bg.color || '#000000';
     ctx.beginPath();
-    lineBoxes(ctx, laid.map((r) => r.width / 2 + (bg.padX ?? 28)), top - lh / 2, lh, bg.padY ?? 16, bg.radius ?? 12);
+    const padX = bg.padX ?? 28, padY = bg.padY ?? 16, radius = bg.radius ?? 12;
+    // Center the boxes on the capitals, not the font's em box (which sits them high in fonts like Anton).
+    const H = ctx.measureText('H'), dy = (H.actualBoundingBoxDescent - H.actualBoundingBoxAscent) / 2;
+    if (tokens.typed) {
+      // Typing: each line's box runs from its start to the last letter typed so far.
+      laid.forEach((r, i) => {
+        const shown = r.row.filter((tk) => !tk.hidden), last = shown.at(-1);
+        if (!last) return;
+        const x0 = r.row[0].x - padX, x1 = last.x + (last.cut ? ctx.measureText(typed(cased(last.s, st), last.cut)).width : last.w) + padX;
+        ctx.roundRect(x0, dy + top + i * lh - lh / 2 - padY, x1 - x0, lh + 2 * padY, radius);
+      });
+    } else lineBoxes(ctx, laid.map((r) => r.width / 2 + padX), dy + top - lh / 2, lh, padY, radius);
     ctx.fill();
     ctx.restore();
   }
@@ -337,7 +354,7 @@ function drawTextBlock(ctx, tokens, st, px, color, bg) {
       ctx.globalAlpha *= tk.opacity ?? 1;
       ctx.translate(tk.x + tk.w / 2, top + i * lh);
       if (tk.pop != null) ctx.scale(tk.pop, tk.pop);
-      glyphs(ctx, cased(tk.s, st), (-tk.w * sc) / 2, 0, st, tk.color || color, sc, px); // grows from its center
+      glyphs(ctx, typed(cased(tk.s, st), tk.cut), (-tk.w * sc) / 2, 0, st, tk.color || color, sc, px); // grows from its center
       ctx.restore();
     }
   });
@@ -345,11 +362,22 @@ function drawTextBlock(ctx, tokens, st, px, color, bg) {
   return [-wide / 2, top - lh / 2, wide, laid.length * lh]; // the block's bounds
 }
 
-// reveal ({ each, dur, delay } in s, or true): the words pop in one after another from the clip's start.
+// reveal ({ each, dur, delay } in s, or true): the words pop in one after another from the clip's start;
+// with letters: true it types instead, a letter every `each` s, the background growing with it.
 function drawText(ctx, c, t, env) {
   const st = { ...DEFAULT_TEXT, ...c.style };
   const tokens = parseText(c.text, st.accent || '#FFD400');
-  if (c.reveal) {
+  if (c.reveal?.letters) {
+    const { each = 0.04, delay = 0 } = c.reveal;
+    let n = Math.floor((t - c.at - delay) / each);
+    tokens.typed = true;
+    for (const tk of tokens) {
+      const len = [...tk.s].length; // letters, so an emoji counts as one
+      const k = Math.max(0, Math.min(len, n));
+      if (!k) tk.hidden = true; else if (k < len) tk.cut = k;
+      n -= len + 1; // the space after it
+    }
+  } else if (c.reveal) {
     const { each = 0.07, dur = 0.35, delay = 0.1 } = c.reveal === true ? {} : c.reveal;
     tokens.forEach((tk, i) => { const p = (t - c.at - delay - i * each) / dur; if (p <= 0) tk.hidden = true; else if (p < 1) tk.pop = ease('back', p); });
   }

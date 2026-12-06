@@ -39,6 +39,8 @@ vary the vibe. Under dialogue, prefer instrumental or vocal-light.
 
 - **A bed, not a lead** — one flat `volume` on the Music track, about -18 dB under dialogue (lower if the
   user asks); no ducking, and never lifted into the pauses.
+- **Runs to the end** — a track shorter than the video repeats a stretch, jumping back to a downbeat
+  where a cut or a muffled turn hides the jump, never stopping before the video does.
 - **Fades** — `fadeIn` ~0.5 s and `fadeOut` ~1–2 s ending with the video, so the end doesn't sound
   like a cut.
 - **Shape it to the story** — never drop to silence: for a pause on a turn, crossfade (~0.1 s) to a

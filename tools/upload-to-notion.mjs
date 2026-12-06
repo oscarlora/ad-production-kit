@@ -1,30 +1,32 @@
 // upload-to-notion.mjs — upsert one ad on a brand's Notion Ads Board; new pages get the next board ID.
-import { existsSync, readFileSync } from 'node:fs';
-import { basename } from 'node:path';
-import { inferWorkspace, parseArgs, findBrandDir, die, markSent, mimeOf, typeOf, usage } from './lib/catalog.mjs';
-import { fetchMissing } from './lib/r2.mjs';
-import { notionClient, resolveBoard, boardQuery, titleOf, allPages, getSchema, findProp } from './lib/notion.mjs';
+import { readFileSync } from 'node:fs';
+import { inferWorkspace, parseArgs, findBrandDir, die, markSent, usage } from './lib/catalog.mjs';
+import { notionClient, resolveBoard, boardQuery, titleOf, allPages, getSchema, findProp, rt, propValue, propText } from './lib/notion.mjs';
 
 const HELP = `upload-to-notion.mjs — upsert one ad/idea (matched by Name) on a brand's Notion Ads Board
 
-  node tools/upload-to-notion.mjs [--list] [--confirm] <spec.json>
+  node tools/upload-to-notion.mjs [--list] [--confirm] [--get "<property>"]... <spec.json>
     --list     list boards whose title contains the brand, with their schema; writes nothing
     (plain)    plan: resolve the board and map properties; writes nothing
     --confirm  write (only after the plan is confirmed). Upserts by Name, so re-runs never duplicate
+    --get      print these properties of the card as text (formula results too), after the write, or on a
+               plain run when the card exists; repeat it or give a comma list
   node tools/upload-to-notion.mjs next-id <Workspace> "<brand>"   print the next free board ID
 
 Spec: skills/upload-ads. Board = spec.board (title) or spec.boardId, else the brand's
 inputs/uploads.json notion.board / notion.boardId, else a search on spec.brand. Properties map to
-each board's own schema; map odd names with spec.propertyMap.`;
-const args = parseArgs(process.argv.slice(2), { flags: ['list', 'confirm'], help: HELP });
+each board's own schema; map odd names with spec.propertyMap. spec.properties sets board properties by
+their exact names ({ "<property>": value }, by type: text, option name(s), "today" or ISO date, url,
+true/false, number, people by name, email or user id, relations by page URL, id or title), over the fields above;
+an unknown name or value stops the plan. The page body is left as it is: files go to Drive or Air, not the card.`;
+const args = parseArgs(process.argv.slice(2), { flags: ['list', 'confirm'], repeat: ['get'], help: HELP });
 const LIST = !!args.list;
 const CONFIRM = !!args.confirm;
 const positional = args._;
 
 if (!positional.length) usage(HELP);
 const isNextId = positional[0] === 'next-id';
-const { headers: H, api } = notionClient(isNextId ? positional[1] : positional[0] && inferWorkspace(positional[0]));
-const rt = (s) => [{ type: 'text', text: { content: String(s) } }];
+const { api } = notionClient(isNextId ? positional[1] : positional[0] && inferWorkspace(positional[0]));
 
 // logical fields → candidate board-property names (case-insensitive)
 const FIELDS = [
@@ -116,9 +118,16 @@ const schema = await getSchema(api, board.id);
 const titleProp = findProp(schema, null, 'title');
 const idProp = findProp(schema, 'id', 'number');
 const pmap = spec.propertyMap || {};
-await fetchMissing(spec.images || []); // freed here (sync-brand --free): back from the bucket
-const missing = (spec.images || []).filter((f) => !existsSync(f));
-if (missing.length) die(`Missing local file(s): ${missing.join(', ')}`);
+
+const errors = [];
+const custom = {};   // spec.properties: { prop: { value, built } }
+for (const [prop, value] of Object.entries(spec.properties || {})) {
+  if (!schema[prop]) { errors.push(`properties."${prop}": not on the board`); continue; }
+  try { custom[prop] = { value, built: await propValue(api, schema[prop], value, board.id) }; } catch (e) { errors.push(`properties."${prop}" (${schema[prop].type}): ${e.message}`); }
+}
+const cardName = (titleProp && spec.properties?.[titleProp]) ?? spec.name;
+const getNames = (args.get || []).flatMap((g) => (schema[g] ? [g] : g.split(',').map((n) => n.trim()).filter(Boolean)));
+for (const n of getNames) if (!schema[n]) errors.push(`--get "${n}": not on the board`);
 
 const planned = [];  // { prop, type, key, value }
 const skipped = [];  // { key, value, reason }
@@ -135,21 +144,34 @@ for (const f of FIELDS) {
   if (!built) { skipped.push({ key: f.key, value, reason: `unsupported property type "${schema[prop].type}"` }); continue; }
   planned.push({ prop, type: schema[prop].type, key: f.key, value });
 }
+for (let i = planned.length - 1; i >= 0; i--) if (custom[planned[i].prop]) planned.splice(i, 1); // spec.properties wins
+
+// upsert by the title property
+const q = await api(`/databases/${board.id}/query`, 'POST', { filter: { property: titleProp, title: { equals: cardName } }, page_size: 1 });
+const existing = (q.results || [])[0];
+const shownIds = (b) => (b.relation || b.people || []).map((x) => x.id).join(', ');
+async function printGet(page) {
+  for (const n of getNames) console.log(`${n}: ${await propText(api, page.properties[n])}`);
+}
 
 function printPlan() {
   console.log(`BOARD: ${board.title} (${board.id})`);
+  console.log(`CARD: ${existing ? `update "${cardName}" (${existing.url})` : `create "${cardName}"`}`);
   if (board.candidates.length > 1) console.log(`  other candidates: ${board.candidates.filter((c) => c.id !== board.id).map(titleOf).join(', ')}`);
   console.log(`\nPROPERTIES TO SET:`);
   for (const p of planned) console.log(`  ${p.prop} (${p.type})  ← ${p.key} = ${preview(p.value)}`);
+  for (const [prop, c] of Object.entries(custom)) console.log(`  ${prop} (${schema[prop].type})  ← ${preview(c.value)}${shownIds(c.built) ? `  → ${shownIds(c.built)}` : ''}`);
   if (idProp) console.log(`  ${idProp} (number)  ← id = ${spec.id === 'auto' || spec.id == null ? 'auto (next in sequence)' : spec.id}`);
   else if (spec.id != null) skipped.push({ key: 'id', value: spec.id, reason: 'no ID number property on board' });
   if (skipped.length) { console.log(`\nSKIPPED (not written):`); for (const s of skipped) console.log(`  ${s.key} = ${preview(s.value)}  — ${s.reason}`); }
-  console.log(`\nBODY: ${(spec.images || []).length} image/video block(s): ${(spec.images || []).map((i) => basename(i)).join(', ') || '(none)'}`);
+  if (errors.length) { console.log(`\nERRORS (fix the spec; nothing is written until then):`); for (const e of errors) console.log(`  ${e}`); }
 }
 
-if (!CONFIRM) {
+if (!CONFIRM || errors.length) {
   printPlan();
+  if (errors.length) process.exit(1);
   console.log(`\nPLAN ONLY — nothing written. Re-run with --confirm to write.`);
+  if (getNames.length) { console.log(''); if (existing) await printGet(existing); else console.log(`(no card "${cardName}" yet: --get prints after --confirm)`); }
   process.exit(0);
 }
 
@@ -158,32 +180,9 @@ console.log('Writing per plan:');
 printPlan();
 console.log('');
 
-async function upload(path) {
-  const fname = basename(path), type = mimeOf(path);
-  const cu = await api('/file_uploads', 'POST', { filename: fname, content_type: type });
-  if (!cu.id) throw new Error('upload create: ' + JSON.stringify(cu));
-  const fd = new FormData();
-  fd.append('file', new Blob([readFileSync(path)], { type }), fname);
-  const sr = await (await fetch(cu.upload_url || `https://api.notion.com/v1/file_uploads/${cu.id}/send`, { method: 'POST', headers: H, body: fd })).json();
-  if (sr.status !== 'uploaded') throw new Error('upload send: ' + JSON.stringify(sr));
-  console.log('uploaded', fname);
-  return { id: cu.id, fname, block: typeOf(path) === 'video' ? 'video' : 'image' };
-}
-const ups = [];
-for (const f of spec.images || []) ups.push(await upload(f));
-
-const children = [];
-for (const u of ups) {
-  children.push({ object: 'block', type: 'heading_3', heading_3: { rich_text: rt(u.fname.replace(/\.[^.]+$/, '')) } });
-  children.push({ object: 'block', type: u.block, [u.block]: { type: 'file_upload', file_upload: { id: u.id } } });
-}
-
 const props = {};
 for (const p of planned) props[p.prop] = buildValue(p.type, p.value);
-
-// upsert by the title property
-const q = await api(`/databases/${board.id}/query`, 'POST', { filter: { property: titleProp, title: { equals: spec.name } }, page_size: 1 });
-const existing = (q.results || [])[0];
+for (const [prop, c] of Object.entries(custom)) props[prop] = c.built;
 
 // ID: kept on update; next free one on create
 if (idProp) {
@@ -204,16 +203,16 @@ if (idProp) {
 
 let page;
 if (existing) {
-  await api(`/pages/${existing.id}`, 'PATCH', { properties: props, cover: null });
-  const oldIds = (await allPages(api, `/blocks/${existing.id}/children`)).map((b) => b.id);
-  if (children.length) await api(`/blocks/${existing.id}/children`, 'PATCH', { children });
-  for (const bid of oldIds) await api(`/blocks/${bid}`, 'DELETE');
+  const r = await api(`/pages/${existing.id}`, 'PATCH', { properties: props, cover: null });
+  if (r.object === 'error') die(`UPDATE ERROR ${r.message}`);
   page = await api(`/pages/${existing.id}`);
   console.log('UPDATED existing page');
 } else {
-  page = await api('/pages', 'POST', { parent: { database_id: board.id }, properties: props, children });
+  page = await api('/pages', 'POST', { parent: { database_id: board.id }, properties: props });
   if (page.object === 'error') { console.error('CREATE ERROR', page.message); process.exit(1); }
+  page = await api(`/pages/${page.id}`); // its formulas, computed
   console.log('CREATED page');
 }
 markSent(specPath, spec, 'notion', page.url);
-console.log('url:', page.url, '\nName:', spec.name, '| images:', ups.length);
+console.log('url:', page.url, '\nName:', cardName);
+await printGet(page);

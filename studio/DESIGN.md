@@ -20,7 +20,7 @@ Kino editor). Structure is felt rather than seen. Dense and calm, built for scan
   `--on-media` text and marks over media
 - Lines: `--line` dividers and table rules · `--line-strong` hover borders and empty dots
 - Status, only as 7px dots, never as fills: `--success` (white) Approved / done, `--info` (grey) Pending Review /
-  current, `--warning` errors, the one color. In Progress is a hollow dot.
+  current, `--warning` errors, the one color. In Progress is a hollow dot, Cancelled a `--faint` one.
 - Video stages sit on `--stage` (pure black); the editor letterboxes its preview on `--media-bg`. The only solid white fill is the primary button.
 
 ## Typography
@@ -121,9 +121,9 @@ and nav buttons. A dashed border means empty or a draft.
   to block edges (with Shift, as the playhead does, always to the nearest); a comment on a stretch draws a
   thin line along it through its dot. The ruler is the timeline's only head row, pinned on top as the tracks scroll under it.
 - **Image card** `ImageCard` (every generated image or video a step shows: drafts, finals, sheets, looks, generations): a storyboard frame's
-  card in a grid: its name ("V8 · Piel de bebe", the file name on hover), the picture at its own ratio (click opens the
-  viewer; a video plays in place), the step's actions as mini buttons (Delete on a draft or generation, a render's Approve, or the pressed Approved that moves it back to Drafts),
-  then the generation details (model, settings, prompt, references) folded under Details.
+  card in a grid: its name ("V8 · Piel de bebe", the file name on hover) with a trash icon in the top right corner (Delete, on a draft or generation),
+  the picture at its own ratio (click opens the viewer; a video plays in place), the step's actions as mini buttons (a render's Approve, or the pressed Approved that moves it back to Drafts),
+  then what it shows (a line's scene), the generation details (model, settings, prompt, references), always open, and its comments.
 - **Check box** `.check`: 18px, `--fill` with a hairline, `--radius-sm`; ticked, a `--fg` fill with a dark tick.
 - **Thread** `.ft-thread`: chat messages, `--radius` with the tail corner `--radius-sm`: the AI and the agent on the
   left on `--bg-subtle`, the user on the right on `--fill-strong`; a `--faint` Comment link beside the latest.
@@ -150,8 +150,8 @@ and nav buttons. A dashed border means empty or a draft.
   The guide button cycles overlays on any video or image, and on the editor's preview: the 4:5 and 1:1
   feed crops it can be cut to, then (9:16 only) Meta's Reels safe zone, then off.
 - **Editing by hand** (the editor): the frame's tools sit under it, centered, icons in one segmented track with
-  their keys in the tooltips: the two modes (Select, Comment with its open count), a hairline, then what acts at the
-  playhead (Text and Shape, modes too: a click on the frame places it there, a drag marks its area, dashed while marked. It lands at the playhead, picked, its settings open and the mode back to Select. A text takes the area's width and is typed in its settings' Text box; a shape fills the area (a click: the usual size around it), white on a track just under the top text track, and its settings open on Shape, four tiles each drawing a kind (Rectangle, Rounded, Pill, Circle) where a text's open on Text), a hairline, the guides button. A shape's settings add Fill (in Style) and W and H (in Layout). The versions (V1, V2, …, when there are several) sit in a row in the preview's top left corner, stacking into a column (scrolling when there are more than fit) when the row would reach the frame. An error floats at the top center as a dismissable pill. The mode switches what the frame does. **Select**: a click on the frame
+  their keys in the tooltips: the two modes (Select, Comment with its open count), a hairline, the guides button. A shape's
+  settings open on Shape, four tiles each drawing a kind (Rectangle, Rounded, Pill, Circle), and add Fill (in Style) and W and H (in Layout). The versions (V1, V2, …, when there are several) sit in a row in the preview's top left corner, stacking into a column (scrolling when there are more than fit) when the row would reach the frame. An error floats at the top center as a dismissable pill. The mode switches what the frame does. **Select**: a click on the frame
   picks the top clip there and opens its inspector.
   **Comment**: the frame marks spots, written in the comments panel. Picking a clip or a comment anywhere switches to
   its mode (V and C too). A click on nothing lets go of the picked block; Shift or ⌘ click picks several, as does a box dragged from an empty spot of the lanes (a faint `--fg` fill, hairline edge; held near the timeline's edge it scrolls that way; letting go opens their settings over it); their settings show only what all of them have, "Mixed" (as a placeholder) where their values differ, and a change goes to all of them. A video block shows its frames and an image block its picture, repeated along it, each under a name bar. A click picks a timeline block (a dark ring); its

@@ -13,7 +13,9 @@ Lay out each clip prompt for its model, on **write-prompt**'s rules, then genera
 **Seedance 2.5** is the default: it speaks the dialogue it is given and takes the longest clips.
 **Gemini Omni 1.2 Flash** (`--model gemini-omni-1.2-flash`) reworks one video it is given (restyle,
 relight, change the time of day). **MiniMax H3 Max** (`--model minimax-h3-max`, sunra only) keeps a
-flat 2D drawing and its room steadier than Seedance: try it first for drawn dialogue scenes. All add
+flat 2D drawing and its room steadier than Seedance: try it first for drawn dialogue scenes. **HeyGen
+Video 1** (`--model heygen-video-1`, sunra only, 5-15 s) takes the Seedance layout with references
+cited as `<Picture 1>`, `<Video 1>`, `<Audio 1>`. All add
 their own sound; only Seedance takes `--no-audio`. Mute what's left in the edit.
 
 ## Writing for each model
@@ -48,8 +50,15 @@ under 1,000 words:
   named, not described or cropped ("the woman and the room in @image1"); a skin condition asked for in
   words barely shows, so make it a still first (**write-image-prompt**) and pass it whole. It can't change or add speech in the video, and it refuses a real person's video that has speech in it (even a TV in the background): mute it first (`ffmpeg -i in.mp4 -an -c:v copy out.mp4`). Its edit fades
   after hard cuts (text it removed comes back in later shots), so send one shot per request, and check
-  frames across the whole result (`ffmpeg … fps=4,tile=…`) before showing it.
-- It cuts between shots by default; for one, open with "In a single continuous shot, no scene cuts."
+  frames across the whole result (`ffmpeg … fps=4,tile=…`) before showing it. It keeps the video's motion
+  paths: a hand that drew a pig draws the pig again whatever the prompt says. Cut a stretch whose motion is
+  already the one you want (already pouring, not turning the jar, which redraws its label); for a new motion,
+  start from a still instead. Put the cut stretch in the ad folder where Studio shows it and get the user's yes on it
+  before sending it: the reference decides the motion and what's recognizable (the front label before a turn).
+- It cuts between shots by default; for one, open with "One single continuous take from start to end, the
+  camera holding the same framing the whole time."
+- **A new mark or object** (a line drawn, words written) shows only when the last frame already has it: make
+  that still first and pass both `--first-frame` and `--last-frame`.
 - References in plain words, in upload order ("the woman from the first image"), never tags like
   `<IMAGE_REF_0>`. A frame: end with "Use this image as the starting frame." Timeline `[0-2s] … [2-5s] …`.
 - Dialogue: who, the voice, then the line in quotes: `she says in a warm American alto: "Exact
@@ -61,6 +70,19 @@ under 1,000 words:
 Image 2 is the mother.`, in upload order), the style in one line, then the Seedance timeline with each
 line in quotes after its speaker (`The mother smiles: "Exact words."`), then the voices and "No
 subtitles, no music."
+
+**HeyGen Video 1**, the Seedance layout with `<Picture N>` tags:
+
+- Open with `<Picture 1> is the scene.`: a checked still, or the last frame of the take before. A new camera
+  angle gets its own still first; describe the angle in words, never send another clip for it (it copies that shot).
+- Name every character's look (face, hair, clothes) and mood in every prompt, and where an off-screen partner
+  is ("looks toward the left edge, where Jane sits"): left out, the mood comes out smiling and faces drift.
+- Each action is its own timed beat ("1.5-3s: she swings the door open"); one tucked into a sentence gets skipped.
+- Parked cars start driving after about 3 s: say "the camera stays still and the parked car does not move", and use
+  the first 3 s.
+- A hand reaching into a drawn scene can come out photographic: say it is drawn in the scene's style and pass the
+  character's sheet.
+- It can open on a shot nobody asked for (a close-up before the wide): check the frames for cuts before placing.
 
 Any model:
 

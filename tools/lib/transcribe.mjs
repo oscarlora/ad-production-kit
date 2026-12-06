@@ -34,7 +34,7 @@ export function audioTrack(src, made = null) {
   for (const ab of path === made ? [] : ['32k', '16k']) {
     // Pad to the file's own clock: a video's audio can start after its first frame (often ~0.5 s), and
     // without the lead every time would run that much early against the picture.
-    run('ffmpeg', ['-y', '-v', 'error', '-copyts', '-i', src, '-vn', '-af', 'aresample=async=1:first_pts=0', '-ac', '1', '-ar', '16000', '-b:a', ab, path], { allowFail: true });
+    run('ffmpeg', ['-y', '-v', 'error', '-copyts', '-i', src, '-map', '0:a:0', '-af', 'aresample=async=1:first_pts=0', '-ac', '1', '-ar', '16000', '-b:a', ab, path], { allowFail: true });
     if (existsSync(path) && statSync(path).size <= INLINE_MAX) break;
   }
   if (!existsSync(path) || statSync(path).size > INLINE_MAX) {
@@ -418,7 +418,7 @@ async function cedModel() {
   return (ced = { ort, session: await ort.InferenceSession.create(join(dir, 'model.onnx')), labels: JSON.parse(readFileSync(join(dir, 'config.json'), 'utf8')).id2label });
 }
 export async function soundTags(file) {
-  const r = run('ffmpeg', ['-v', 'error', '-i', file, '-vn', '-ac', '1', '-ar', '16000', '-f', 'f32le', '-'], { allowFail: true, binary: true });
+  const r = run('ffmpeg', ['-v', 'error', '-i', file, '-map', '0:a:0', '-ac', '1', '-ar', '16000', '-f', 'f32le', '-'], { allowFail: true, binary: true });
   const buf = r.stdout;
   if (!buf?.length) return [];
   const a = new Float32Array(buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.length - (buf.length % 4)));
