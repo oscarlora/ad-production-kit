@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // pull-media.mjs — fetch media into a local cache for catalog-media. Sources: a local folder/file, a
-// Google Drive link or id (workspace creds, else the public link), an Air.inc board or Frame.io share link, or a
-// URL (yt-dlp if present, else a direct fetch). Any other service gets a pull<Service> on pullAir's pattern
+// Google Drive link or id (workspace creds, else the public link), an Air.inc board or Frame.io share link, a Figma
+// node link, a Playbook board, or a URL (yt-dlp if present, else a direct fetch). Any other service gets a pull<Service> on pullAir's pattern
 // the first time it's used (skills/pull-media). Writes <out>/.links.json: { <file>: where it came from },
 // the file's own link when the service gives one (Drive), else the source link.
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, copyFileSync, writeFileSync, renameSync, rmSync } from 'node:fs';
@@ -9,7 +9,8 @@ import { join, basename, resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 
-import { inferWorkspace, parseArgs, isMedia, findBin, have, catalogPaths, usage, downloadFile, extForMime, warmPreviews } from './lib/catalog.mjs';
+import { inferWorkspace, parseArgs, isMedia, findBin, have, catalogPaths, usage, downloadFile, extForMime, warmPreviews, wsKey } from './lib/catalog.mjs';
+import { playbookFor } from './lib/playbook.mjs';
 import { driveToken, driveApi, hasDriveCreds, listTree, downloadDriveFile, readDriveSources, FOLDER_MIME } from './lib/drive.mjs';
 
 // A Drive file named without its extension ("Copy of ad") gets it from its mime type.
@@ -36,7 +37,7 @@ function driveId(source) {
   return m ? m[1] : (/^[\w-]{20,}$/.test(source) ? source : null);
 }
 // Writes <out>/.drive-pull.json (listed, downloaded, skipped, failed) for catalog-media to record.
-async function pullDrive(source, out, W, { brand, dryRun } = {}) {
+async function pullDrive(source, out, W, { brand, dryRun, maxGb } = {}) {
   const id = driveId(source);
   if (!id) { console.error('Could not parse a Drive folder/file id from the source.'); process.exit(1); }
   let token = W && hasDriveCreds(W) ? (await driveToken(W)).token : null;
@@ -68,14 +69,20 @@ async function pullDrive(source, out, W, { brand, dryRun } = {}) {
   console.log(`"${tree.name}": ${tree.files.length} files · ${todo.length} new · ${media.length - todo.length} already seen · ${notMedia.length} not media`);
   if (dryRun) { for (const f of todo) console.log(`  would download ${f.name}${mb(f.size)}${stale(f) ? ' [changed]' : ''}`); return 0; }
 
+  // A file already in the brand's Playbook (same size) is recorded as that asset, not uploaded again.
+  const pb = brand && playbookFor(brand), inPb = new Map(pb ? (await pb.assets()).map((x) => [String(x.size), x.token]) : []);
   const downloaded = [], failed = [];
+  let got = 0;
   for (const f of todo) {
+    if (maxGb && got >= maxGb * 1e9) { console.log(`  --max-gb ${maxGb} reached: ${todo.length - downloaded.length - failed.length} left for the next run`); break; }
     const file = uniqueName(out, f.name);
     try {
       const { bytes } = await downloadDriveFile(f.id, join(out, file), token);
       downloaded.push({ ...f, size: f.size ?? bytes, file });
-      links[file] = `https://drive.google.com/file/d/${f.id}/view`;
-      console.log(`  ↓ ${f.name}${mb(bytes)}`);
+      got += bytes;
+      const pbToken = inPb.get(String(bytes));
+      links[file] = pbToken ? `playbook:${pbToken}` : `https://drive.google.com/file/d/${f.id}/view`;
+      console.log(`  ↓ ${f.name}${mb(bytes)}${pbToken ? ' (already in Playbook)' : ''}`);
     } catch (e) { failed.push({ id: f.id, name: f.name, error: e.message }); console.error(`  ✗ ${f.name}: ${e.message}`); }
   }
   writeFileSync(join(out, '.drive-pull.json'), JSON.stringify({ folderId: id, folderName: tree.name, via: token ? 'api' : 'link', listed: media, downloaded, failed, seen: media.length - todo.length, notMedia }, null, 2));
@@ -174,6 +181,76 @@ async function pullFrameio(source, out, { dryRun } = {}) {
   return n;
 }
 
+// A Figma node link (…/design/<key>/…?node-id=1-2), <WS>_FIGMA_TOKEN: every image placed under the node, as its
+// original upload (each once), named after its layer; a node with no images (a logo, a vector) renders as a 4x PNG.
+async function pullFigma(source, out, W, { dryRun } = {}) {
+  const key = source.match(/figma\.com\/(?:design|file)\/(\w+)/)?.[1], id = new URL(source).searchParams.get('node-id')?.replace('-', ':');
+  if (!key || !id) { console.error('Figma: pass a link to a node (right-click it → Copy link to selection).'); process.exit(1); }
+  const token = W && wsKey(W, 'FIGMA_TOKEN');
+  if (!token) { console.error(`Figma: add ${W || '<WS>'}_FIGMA_TOKEN to .env (Figma → Settings → Security → Personal access tokens, file read).`); process.exit(2); }
+  const get = async (path) => {
+    let r;
+    for (let i = 1; i <= 4; i++) { // waits out Figma's rate limit
+      r = await fetch(`https://api.figma.com/v1/${path}`, { headers: { 'X-Figma-Token': token } });
+      if (r.status !== 429 || i === 4) break;
+      const wait = Math.min(120, Number(r.headers.get('retry-after')) || 30);
+      console.error(`Figma rate limit: waiting ${wait} s`);
+      await new Promise((res) => setTimeout(res, wait * 1000));
+    }
+    if (!r.ok) { console.error(`Figma ${path} -> HTTP ${r.status}: ${(await r.text()).slice(0, 200)}`); process.exit(1); }
+    return r.json();
+  };
+  const node = (await get(`files/${key}/nodes?ids=${id}`)).nodes[id]?.document;
+  if (!node) { console.error(`Figma: no node ${id} in that file`); process.exit(1); }
+  const refs = new Map(); // imageRef → layer name
+  const walk = (n) => {
+    if (n.visible === false) return;
+    for (const f of n.fills || []) if (f.type === 'IMAGE' && f.imageRef && f.visible !== false && !refs.has(f.imageRef)) refs.set(f.imageRef, n.name);
+    (n.children || []).forEach(walk);
+  };
+  walk(node);
+  const items = refs.size
+    ? Object.entries((await get(`files/${key}/images`)).meta.images).filter(([ref]) => refs.has(ref)).map(([ref, url]) => ({ name: refs.get(ref), url }))
+    : [{ name: node.name, url: (await get(`images/${key}?ids=${id}&format=png&scale=4`)).images[id] }];
+  console.log(`Figma "${node.name}": ${items.length} ${refs.size ? 'images' : 'render'}`);
+  if (dryRun) { for (const it of items) console.log(`  would download ${it.name}`); return 0; }
+  let n = 0;
+  for (const it of items) {
+    const tmp = join(out, `.dl-${n}`);
+    try { await downloadFile(it.url, tmp); } catch (e) { console.error(`  ✗ ${it.name}: ${e.message}`); continue; }
+    const file = uniqueName(out, `${it.name.replace(/[/:\\]/g, '_').trim()}.${sniffImage(tmp)}`);
+    renameSync(tmp, join(out, file));
+    links[file] = `https://www.figma.com/design/${key}?node-id=${id.replace(':', '-')}`;
+    console.log(`  ↓ ${file}`); n++;
+  }
+  return n;
+}
+// An image file's extension from its first bytes (Figma serves originals without one).
+function sniffImage(file) {
+  const b = readFileSync(file).subarray(0, 12);
+  return b[0] === 0x89 ? 'png' : b[0] === 0xff ? 'jpg' : b.toString('latin1', 0, 3) === 'GIF' ? 'gif' : b.toString('latin1', 8, 12) === 'WEBP' ? 'webp' : 'png';
+}
+
+// A Playbook board (playbook:<board token>) of the brand's workspace: every asset in it and its sub-boards, as its
+// original. Each file's link is playbook:<asset token>, so catalog-media records it there instead of uploading it again.
+async function pullPlaybook(source, out, brand, { dryRun } = {}) {
+  const pb = brand && playbookFor(brand);
+  if (!pb) { console.error('Playbook: pass --brand of a brand with playbook in inputs/uploads.json and <WS>_PLAYBOOK_API_KEY in .env.'); process.exit(2); }
+  const assets = (await pb.assets(source.replace(/^playbook:/, ''))).filter((x) => !x.is_group && !x.is_link);
+  console.log(`Playbook board: ${assets.length} assets`);
+  let n = 0;
+  for (const x of assets) {
+    const ext = (x.original_extension || '').toLowerCase(), name = `${x.title.replace(/\.\w{2,4}$/, '').replace(/[/:\\]/g, '_')}${ext}`;
+    if (!isMedia(name)) { console.error(`  skip ${name}: not media`); continue; }
+    if (dryRun) { console.log(`  would download ${name} (${(x.size / 1e6).toFixed(1)} MB)`); continue; }
+    const file = uniqueName(out, name);
+    try { await pb.download(x.token, join(out, file)); } catch (e) { console.error(`  ✗ ${name}: ${e.message}`); continue; }
+    links[file] = `playbook:${x.token}`;
+    console.log(`  ↓ ${file}`); n++;
+  }
+  return n;
+}
+
 // Every sub-board id under a shared board, depth first.
 async function airSubBoards(api, id) {
   const r = await fetch(`${api}/boards/${id}`);
@@ -183,12 +260,17 @@ async function airSubBoards(api, id) {
   return ids;
 }
 
-const HELP = `pull-media.mjs — fetch media (folder, Drive, Air board, Frame.io share, URL) into a local cache for catalog-media
+const HELP = `pull-media.mjs — fetch media (folder, Drive, Air board, Frame.io share, Figma node, Playbook board, URL) into a local
+cache for catalog-media
 
-  node tools/pull-media.mjs --source "<link|path>" --out <cache dir> [--workspace <WS>] [--brand <dir>] [--dry-run]
-    --workspace  whose Drive creds to use (default: from --out or --brand)
-    --brand      makes a Drive folder pull incremental (drive-sources.json)
-    --dry-run    list what a Drive, Air or Frame.io pull would download`;
+  node tools/pull-media.mjs --source "<link|path>" --out <cache dir> [--workspace <WS>] [--brand <dir>] [--max-gb <n>] [--dry-run]
+    --source     … | a Figma node link (<WS>_FIGMA_TOKEN): its images' originals, or a 4x PNG of a node without images
+                 | playbook:<board token> (needs --brand): the board's originals, recorded as already in Playbook
+    --workspace  whose Drive and Figma creds to use (default: from --out or --brand)
+    --brand      makes a Drive folder pull incremental (drive-sources.json); the brand whose Playbook to read (a Drive file
+                 the same size as one of its assets is recorded as that asset, not uploaded again)
+    --max-gb     a Drive folder: stop downloading after about this many GB (the rest come next run)
+    --dry-run    list what a Drive, Air, Frame.io, Figma or Playbook pull would download`;
 
 async function pullUrl(source, out) {
   const social = /(youtube\.com|youtu\.be|vimeo\.com|tiktok\.com|instagram\.com|facebook\.com)/i.test(source);
@@ -216,11 +298,13 @@ const before = new Set(readdirSync(resolve(out)));
 const W = (a.workspace || inferWorkspace(out) || inferWorkspace(source) || (a.brand && inferWorkspace(a.brand)) || '').toUpperCase();
 let n = 0;
 if (existsSync(source)) n = pullLocal(source, resolve(out));
-else if (/drive\.google\.com/.test(source) || driveId(source)) n = await pullDrive(source, resolve(out), W, { brand: a.brand && resolve(a.brand), dryRun: !!a['dry-run'] });
+else if (/drive\.google\.com/.test(source) || driveId(source)) n = await pullDrive(source, resolve(out), W, { brand: a.brand && resolve(a.brand), dryRun: !!a['dry-run'], maxGb: Number(a['max-gb']) || 0 });
 else if (/air\.inc\//i.test(source)) n = await pullAir(source, resolve(out), { dryRun: !!a['dry-run'] });
 else if (/(^https?:\/\/)?(f\.io|[\w.]*frame\.io)\//i.test(source)) n = await pullFrameio(source, resolve(out), { dryRun: !!a['dry-run'] });
+else if (/figma\.com\//i.test(source)) n = await pullFigma(source, resolve(out), W, { dryRun: !!a['dry-run'] });
+else if (/^playbook:/.test(source)) n = await pullPlaybook(source, resolve(out), a.brand && resolve(a.brand), { dryRun: !!a['dry-run'] });
 else if (/^https?:\/\//.test(source)) n = await pullUrl(source, resolve(out));
-else { console.error('Unrecognized source. Use a local path, a Drive link/id, or a URL.'); process.exit(1); }
+else { console.error('Unrecognized source. Use a local path, a Drive link/id, playbook:<board token>, or a URL.'); process.exit(1); }
 if (!a['dry-run']) {
   if (!existsSync(source)) for (const f of readdirSync(resolve(out))) if (!before.has(f) && isMedia(f)) links[f] ||= source;
   const file = join(resolve(out), '.links.json');

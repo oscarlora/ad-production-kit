@@ -4,6 +4,7 @@ import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { basename, dirname, relative, resolve } from 'node:path';
 import { brandDirFrom, inferBrand, inferWorkspace, loadEnv } from './catalog.mjs';
+import { inPlaybook, playbookFor, syncStoreFor } from './playbook.mjs';
 
 const sha256hex = (d) => createHash('sha256').update(d).digest('hex');
 const hmac = (key, d) => createHmac('sha256', key).update(d).digest();
@@ -170,8 +171,9 @@ export function r2Public(env, workspace) {
   };
 }
 
-// Brand files missing here (a light pull, or sync-brand --free) download from their workspace's bucket when a
-// tool needs them; anything else, or a workspace without a bucket, is left as it is.
+// Brand files missing here (a light pull, or sync-brand --free) download when a tool needs them: a media original
+// from the brand's Playbook when its record says it lives there, else from the workspace's bucket; anything else, or
+// a workspace without either, is left as it is.
 export async function fetchMissing(paths) {
   const gone = []; // missing here and confirmed missing in the bucket (or no bucket)
   for (const p of [paths].flat().filter(Boolean)) {
@@ -180,8 +182,13 @@ export async function fetchMissing(paths) {
     const brand = inferBrand(abs);
     const rel = brand && relative(brandDirFrom(abs), abs).replace(/\\/g, '/');
     if (!/^(inputs|outputs)\//.test(rel || '')) continue;
+    const rec = inPlaybook(abs), pb = rec && playbookFor(abs);
+    if (pb) {
+      try { await pb.download(rec.playbook.token, abs); console.error(`downloaded ${basename(abs)} from Playbook`); continue; }
+      catch (e) { console.error(`Playbook download of ${basename(abs)} failed: ${e.message}`); }
+    }
     const env = loadEnv(), ws = inferWorkspace(abs);
-    const r2 = r2FromEnv(env, ws) || r2Public(env, ws);
+    const r2 = syncStoreFor(abs) || r2FromEnv(env, ws) || r2Public(env, ws);
     const buf = r2 ? await r2.get(`${brand}/${rel}`).catch(() => undefined) : null; // null: the bucket has no such file
     if (buf === null) gone.push(abs);
     if (!buf) continue;

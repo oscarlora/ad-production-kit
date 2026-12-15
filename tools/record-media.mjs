@@ -11,6 +11,7 @@
 //               "orientation","aspect","duration","original" },   // original = the file name it came in as
 //     "source": { "kind":"generated|link|upload", "url" },   // url = where a link file was pulled from
 //     "swipe": true,                   // an ad or post to replicate (catalog-media --swipe), not footage
+//     "playbook": { "board","token","synced","adopted" },  // the original lives in the brand's Playbook (lib/playbook.mjs); adopted: put there by someone else, its title kept
 //     "products": [], "people": [], "unknown_people": [{ "ref","description" }],
 //     "analysis": "",                  // video: its scenes, "[start–end s] description" each
 //     "analyzed_by": { "model","at" },

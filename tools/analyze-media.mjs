@@ -102,16 +102,16 @@ async function analyzeOne({ media, id, keys, roster, brand, vocab }) {
     if (type === 'image') {
       const proxy = join(paths.proxies, `${id}.jpg`);
       const part = existsSync(proxy) ? filePart(proxy, 'image/jpeg') : filePart(original, rec.file.mime);
-      ({ out: pic, model: picModel } = await generateJSON(keys, { parts: [part, { text: buildPrompt('image', { brand, roster }) }], schema: buildSchema('image') }));
+      ({ out: pic, model: picModel } = await generateJSON(keys, { parts: [part, { text: buildPrompt('image', { brand, roster, original: rec.file.original }) }], schema: buildSchema('image') }));
     } else if (type === 'video') {
       const detected = cleanScenes(rec.scenes, duration);
       const proxy = await videoProxy(original, work, track);
       const sound = !!track && !track.silent, long = duration > LONG;
-      ({ out: pic, model: picModel } = await generateJSON(keys, { parts: [filePart(proxy, 'video/mp4'), { text: buildPrompt('video', { brand, scenes: detected, roster, duration, sound, vocab, transcribe: !long }) }], schema: buildSchema('video') }));
+      ({ out: pic, model: picModel } = await generateJSON(keys, { parts: [filePart(proxy, 'video/mp4'), { text: buildPrompt('video', { brand, scenes: detected, roster, duration, sound, vocab, transcribe: !long, original: rec.file.original }) }], schema: buildSchema('video') }));
       patch.scenes = mergeScenes(detected, pic.scenes || [], duration);
       if (sound) snd = long || loops(pic.sentences) ? await transcribeAudio(keys, track, { brand, vocab }) : { ...pic, model: picModel };
     } else if (track && !track.silent) {
-      snd = await describeAudio(keys, track, { brand, vocab });
+      snd = await describeAudio(keys, track, { brand, vocab, original: rec.file.original });
     }
     if (pic?.unreadable) throw new Error('Gemini could not decode the file');
     // The model that actually answered (the Gateway fallback when sunra failed).
@@ -182,7 +182,7 @@ async function prepLocal({ media, rec, roster, brand }) {
     const kf = (i) => join(paths.keyframes, `${rec.id}_${String(i + 1).padStart(2, '0')}.jpg`);
     pack.scenes = (rec.scenes?.length ? rec.scenes : [{ start: 0, end: rec.file.duration || 0 }]).map((s, i) => ({ start: s.start, end: s.end, keyframe: existsSync(kf(i)) ? kf(i) : null }));
   }
-  pack.prompt = buildLocalPrompt(type, { brand, roster, scenes: pack.scenes, duration: pack.duration, grid: pack.grid });
+  pack.prompt = buildLocalPrompt(type, { brand, roster, scenes: pack.scenes, duration: pack.duration, grid: pack.grid, original: rec.file.original });
   pack.schema = buildLocalSchema(type);
   mkdirSync(dir, { recursive: true });
   writeFileSync(join(dir, `${rec.id}.json`), JSON.stringify(pack, null, 1));

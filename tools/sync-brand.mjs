@@ -1,7 +1,9 @@
 #!/usr/bin/env node
-// sync-brand.mjs — mirror a brand's context to/from its workspace's R2 bucket, and presign originals.
+// sync-brand.mjs — mirror a brand's context to/from its workspace's R2 bucket, and presign originals. A brand whose
+// uploads.json sets playbook.sync syncs through Playbook instead (syncStoreFor in lib/playbook.mjs), its .previews not at all.
 // Bucket keys mirror the brand tree: <Brand>/inputs/..., <Brand>/outputs/...
-// Light (default): everything except heavy = media originals (inputs/media/<id>_*) and rendered ads.
+// Light (default): everything except heavy = media originals (inputs/media/<id>_*) and rendered ads. Originals that
+// live in the brand's Playbook (lib/playbook.mjs) never go to the bucket.
 // workspaces/<WS>/_custom (private skills/tools) ↔ prefix _custom/<WS>/ (workspaces can share a
 // bucket), synced in full with every brand of the workspace; pass the _custom dir to sync only it.
 // Files compare by md5 vs etag (multipart etags contain '-' and count as changed). <dir>/.sync-state.json
@@ -16,10 +18,12 @@ import { readdirSync, readFileSync, existsSync, mkdirSync, writeFileSync, statSy
 import { join, relative, dirname, resolve } from 'node:path';
 import { loadEnv, inferWorkspace, inferBrand, brandDirFrom, catalogPaths, readRecord, mimeOf, parseArgs, isMedia, hashFile, usage, EDITING, readEditing, sessionId } from './lib/catalog.mjs';
 import { r2FromEnv, r2Public, PUBLIC_BUCKETS, MANIFEST } from './lib/r2.mjs';
+import { inPlaybook, syncStoreFor } from './lib/playbook.mjs';
 
 const IDLE_DAYS = 14; // push frees heavy files unused this long
 
-const HELP = `sync-brand.mjs — mirror a brand to/from its workspace's R2 bucket (path = the brand dir or any path under it)
+const HELP = `sync-brand.mjs — mirror a brand to/from its workspace's R2 bucket (path = the brand dir or any path under it),
+or its Playbook when inputs/uploads.json sets playbook.sync (--brands and --presign: R2 only)
 
   node tools/sync-brand.mjs --brands <workspace>                        list the brands in the bucket (Acme or workspaces/Acme)
   node tools/sync-brand.mjs --pull <brand dir> [--originals] [--force]  download changes (heavy files too with --originals);
@@ -34,7 +38,8 @@ const HELP = `sync-brand.mjs — mirror a brand to/from its workspace's R2 bucke
   node tools/sync-brand.mjs --remove <brand dir> <relpath>              delete a file or folder from the bucket that is gone
                                                                         here (renamed or deleted), e.g. outputs/<old ad folder>
   node tools/sync-brand.mjs --free <brand dir> [--days 14] [--dry-run] delete heavy files here whose exact copy is in the
-                                                                        bucket (never in an ad folder being edited); --days:
+                                                                        bucket or the brand's Playbook (never in an ad
+                                                                        folder being edited); --days:
                                                                         only those not opened or changed in that many days.
                                                                         Tools and Studio fetch them back when needed
   node tools/sync-brand.mjs --presign <brand dir> <id|relpath> [--expires 3600]   presigned GET URL for an original
@@ -78,10 +83,16 @@ function scopesFor(path) {
   return { workspace, scopes, isPublic };
 }
 
+// Each scope gets its store: the brand's Playbook when it syncs there (the workspace's _custom then only when R2 creds
+// exist), else the workspace's R2.
 function requireR2(path, readOnly = false) {
   const found = scopesFor(path);
   if (!found) { console.error('Run on a path under workspaces/<Workspace>/<Brand>/... (or workspaces/<Workspace>/_custom)'); process.exit(1); }
-  return { r2: r2ForWorkspace(found.workspace, readOnly), ...found };
+  let pb;
+  try { pb = found.scopes[0].kind === 'brand' && syncStoreFor(found.scopes[0].dir); } catch (e) { console.error(e.message); process.exit(2); }
+  const r2 = pb ? r2FromEnv(loadEnv(), found.workspace) : r2ForWorkspace(found.workspace, readOnly);
+  const scopes = found.scopes.map((s) => ({ ...s, store: s.kind === 'brand' && pb ? pb : r2 })).filter((s) => s.store);
+  return { ...found, scopes };
 }
 
 function workspaceFrom(v) {
@@ -97,7 +108,7 @@ const keyRel = (scope, key) => key.slice(scope.prefix.length + 1);
 
 const selected = (scope, withOriginals) => walk(scope.dir).filter((f) => {
   const rel = relOf(scope.dir, f);
-  return isSyncable(rel) && (withOriginals || !scope.heavy(rel));
+  return isSyncable(rel) && !(scope.store.flush && isPreview(rel)) && (withOriginals || !scope.heavy(rel)) && !(scope.heavy(rel) && inPlaybook(f));
 });
 
 const comparable = (etag) => !!etag && !etag.includes('-');
@@ -111,9 +122,9 @@ function writeState(dir, etags) {
   if (existsSync(dir)) writeFileSync(statePath(dir), JSON.stringify({ syncedAt: new Date().toISOString(), etags }, null, 1));
 }
 
-async function remoteByRel(r2, scope) {
+async function remoteByRel(scope) {
   const map = new Map();
-  for (const o of await r2.listWithMeta(scope.prefix + '/')) {
+  for (const o of await scope.store.listWithMeta(scope.prefix + '/')) {
     const rel = keyRel(scope, o.key);
     if (isSyncable(rel)) map.set(rel, o);
   }
@@ -121,8 +132,8 @@ async function remoteByRel(r2, scope) {
 }
 
 // A public bucket's listing, so it pulls without creds.
-async function writeManifest(r2, scope) {
-  const listing = (await r2.listWithMeta(scope.prefix + '/')).filter((o) => isSyncable(keyRel(scope, o.key)));
+async function writeManifest(scope) {
+  const r2 = scope.store, listing = (await r2.listWithMeta(scope.prefix + '/')).filter((o) => isSyncable(keyRel(scope, o.key)));
   await r2.put(`${scope.prefix}/${MANIFEST}`, JSON.stringify(listing), 'application/json');
 }
 
@@ -155,13 +166,13 @@ const report = (scope, line) => console.log(scope.kind === 'brand' ? line : `wor
 const empty = (scope, remote) => scope.kind === 'custom' && !remote.size && !existsSync(scope.dir);
 
 async function push(path, withOriginals, force) {
-  const { r2, scopes: all, isPublic } = requireR2(path);
+  const { scopes: all, isPublic } = requireR2(path);
   const only = onlyFor(path, all[0].dir);
   const scopes = only ? all.slice(0, 1) : all;
   // Plan every scope first so a conflict stops the push before any upload.
   const plans = [];
   for (const scope of scopes) {
-    const remote = await remoteByRel(r2, scope);
+    const remote = await remoteByRel(scope);
     if (empty(scope, remote)) continue;
     const seen = readState(scope.dir); // null = never synced → no guard
     const locks = editing(scope).filter(([pre]) => inside(only, pre) || only.startsWith(pre)), me = sessionId();
@@ -187,15 +198,16 @@ async function push(path, withOriginals, force) {
   for (const { scope, remote, toSend, same, release, others } of plans) {
     let nNew = 0, nUpd = 0;
     for (const t of toSend) {
-      await r2.putFile(toKey(scope, t.f), t.f, mimeOf(t.f));
+      await scope.store.putFile(toKey(scope, t.f), t.f, mimeOf(t.f));
       t.isNew ? nNew++ : nUpd++;
       if ((nNew + nUpd) % 25 === 0) console.error(`  …${nNew + nUpd}`);
     }
+    await scope.store.flush?.(scope.heavy);
     const etags = {};
     for (const [rel, o] of remote) etags[rel] = o.etag;
     for (const t of toSend) etags[t.rel] = await hashFile(t.f, 'md5');
     writeState(scope.dir, etags);
-    if (isPublic) await writeManifest(r2, scope);
+    if (isPublic) await writeManifest(scope);
     report(scope, deltaSummary('pushed', nNew, nUpd, same));
     for (const [pre] of release) rmSync(join(scope.dir, pre, EDITING), { force: true });
     for (const [pre, l] of others) console.log(`left out ${pre}: session ${l.session} is editing it (last change ${l.at}); it goes up when that session pushes, or push --force`);
@@ -210,9 +222,9 @@ async function editedHere(f, seen, o) {
 }
 
 async function pull(path, withOriginals, force) {
-  const { r2, scopes } = requireR2(path, true);
+  const { scopes } = requireR2(path, true);
   for (const scope of scopes) {
-    const remote = await remoteByRel(r2, scope);
+    const remote = await remoteByRel(scope);
     if (empty(scope, remote)) continue;
     const seen = readState(scope.dir), locks = editing(scope), held = new Set();
     let nNew = 0, nUpd = 0, same = 0; const kept = [];
@@ -223,7 +235,7 @@ async function pull(path, withOriginals, force) {
       const lock = under(locks, rel);
       if (lock) { held.add(lock[0]); kept.push(rel); continue; }
       if (!force && existsSync(dest) && await editedHere(dest, seen, { ...o, rel })) { kept.push(rel); continue; }
-      const buf = await r2.get(o.key);
+      const buf = await scope.store.get(o.key);
       if (!buf) continue; // deleted since listing
       const isNew = !existsSync(dest);
       mkdirSync(dirname(dest), { recursive: true }); writeFileSync(dest, buf);
@@ -245,43 +257,46 @@ async function pull(path, withOriginals, force) {
 
 // Deletes bucket copies of a file or folder that no longer exists here; push never deletes.
 async function remove(path, ref) {
-  const { r2, scopes, isPublic } = requireR2(path);
+  const { scopes, isPublic } = requireR2(path);
   const scope = scopes.find((s) => s.kind === 'brand') || scopes[0];
   const rel = String(ref || '').replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
   if (!rel) usage(HELP);
   if (existsSync(join(scope.dir, rel))) { console.error(`${rel} still exists here; --remove only clears what is gone locally`); process.exit(1); }
-  const gone = [...(await remoteByRel(r2, scope)).keys()].filter((k) => k === rel || k.startsWith(rel + '/'));
+  const gone = [...(await remoteByRel(scope)).keys()].filter((k) => k === rel || k.startsWith(rel + '/'));
   if (!gone.length) { console.log(`nothing under ${rel} in the bucket`); return; }
-  for (const k of gone) await r2.remove(`${scope.prefix}/${k}`);
+  for (const k of gone) await scope.store.remove(`${scope.prefix}/${k}`);
+  await scope.store.flush?.(scope.heavy);
   const seen = readState(scope.dir);
   if (seen) { for (const k of gone) delete seen[k]; writeState(scope.dir, seen); }
-  if (isPublic) await writeManifest(r2, scope);
+  if (isPublic) await writeManifest(scope);
   console.log(`removed ${nfiles(gone.length)} under ${scope.show(rel)} from the bucket`);
 }
 
-// Deletes heavy files here that the bucket holds an exact copy of, outside ad folders being edited; with days, only
-// those not opened (atime) or changed (mtime) for that long.
+// Deletes heavy files here that the bucket or the brand's Playbook holds an exact copy of, outside ad folders being
+// edited; with days, only those not opened (atime) or changed (mtime) for that long.
 async function free(path, dryRun, days = 0) {
-  const { r2, scopes } = requireR2(path, true);
-  const scope = scopes[0], only = onlyFor(path, scope.dir), locks = editing(scope), remote = await remoteByRel(r2, scope);
+  const { scopes } = requireR2(path, true);
+  const scope = scopes[0], only = onlyFor(path, scope.dir), locks = editing(scope), remote = await remoteByRel(scope);
   let n = 0, mb = 0, kept = 0;
-  for (const f of selected(scope, true)) {
+  for (const f of walk(scope.dir)) {
     const rel = relOf(scope.dir, f);
-    if (!scope.heavy(rel) || !inside(only, rel) || under(locks, rel)) continue;
+    if (!isSyncable(rel) || !scope.heavy(rel) || !inside(only, rel) || under(locks, rel)) continue;
     if (days) { const st = statSync(f); if (Date.now() - Math.max(st.atimeMs, st.mtimeMs) < days * 864e5) continue; }
-    const o = remote.get(rel);
-    if (!o || !(await sameContent(f, o))) { kept++; continue; }
+    const o = remote.get(rel), rec = inPlaybook(f); // the record's sha256 is the uploaded file's
+    if (!(o && await sameContent(f, o)) && !(rec && (await hashFile(f)) === rec.sha256)) { kept++; continue; }
+    const size = statSync(f).size;
     if (!dryRun) rmSync(f);
-    n++; mb += o.size / 1e6;
+    n++; mb += size / 1e6;
   }
-  console.log(`${dryRun ? 'would free' : 'freed'} ${nfiles(n)} (${Math.round(mb)} MB)${days ? ` unused for ${days}+ days` : ''}${kept ? ` · kept ${nfiles(kept)} not in the bucket as is (push --originals first)` : ''}`);
+  console.log(`${dryRun ? 'would free' : 'freed'} ${nfiles(n)} (${Math.round(mb)} MB)${days ? ` unused for ${days}+ days` : ''}${kept ? ` · kept ${nfiles(kept)} not in the bucket or Playbook as is (push --originals first)` : ''}`);
 }
 
 async function presign(path, ref, expires) {
   if (!ref) usage(HELP);
-  const { r2, scopes } = requireR2(path, true);
+  const { scopes } = requireR2(path, true);
   const brand = scopes.find((s) => s.kind === 'brand');
   if (!brand) { console.error('--presign takes a brand dir'); process.exit(1); }
+  if (!brand.store.presignGet) { console.error('--presign is for brands that sync through R2'); process.exit(1); }
   // ref: a 5-digit id, a brand-relative path, or a bare filename under inputs/media/.
   let rel = ref;
   if (/^\d{5}$/.test(ref)) {
@@ -291,11 +306,11 @@ async function presign(path, ref, expires) {
   } else if (!/^(inputs|outputs)\//.test(ref)) {
     rel = `inputs/media/${ref}`;
   }
-  console.log(r2.presignGet(`${brand.prefix}/${rel}`, expires));
+  console.log(brand.store.presignGet(`${brand.prefix}/${rel}`, expires));
 }
 
-async function statusLine(r2, scope) {
-  const remote = await remoteByRel(r2, scope);
+async function statusLine(scope) {
+  const remote = await remoteByRel(scope);
   if (empty(scope, remote)) return null;
   const seen = readState(scope.dir) || {};
   let match = 0, newerHere = 0, newerCloud = 0, bothChanged = 0, onlyHereLight = 0, onlyHereHeavy = 0, cloudLight = 0, cloudHeavy = 0;
@@ -333,9 +348,9 @@ async function statusLine(r2, scope) {
 }
 
 async function status(path) {
-  const { r2, scopes } = requireR2(path, true);
+  const { scopes } = requireR2(path, true);
   for (const scope of scopes) {
-    const line = await statusLine(r2, scope);
+    const line = await statusLine(scope);
     if (line) report(scope, line);
   }
 }

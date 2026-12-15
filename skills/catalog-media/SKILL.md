@@ -9,7 +9,8 @@ Each file becomes a record at `inputs/media/_catalog/json/<id>.json` (schema in
 `tools/record-media.mjs`): its **analysis** (scene by scene with exact timestamps: what is seen, the
 motion and transitions, what is heard and said — enough to recreate it), its **transcript** (local
 Whisper's words and timings) and its **source**. Originals sit flat in
-`inputs/media/<id>_<descriptor>.<ext>`; derivatives and `vectors.json` live in `_catalog/`. Search
+`inputs/media/<id>_<descriptor>.<ext>` (the descriptor leads with the file's own name when that names it, e.g.
+`00033_chopin-nocturne-op-9-no-2-solo-piano.mp3`); derivatives and `vectors.json` live in `_catalog/`. Search
 it with **search-media**.
 
 ## Before starting
@@ -34,11 +35,18 @@ Flags: `--help`. Run it straight on the link or folder (it reports what it pulls
 generous timeout; it prints each step's time. Re-running is safe: cataloged files and near-duplicate
 re-exports are skipped (each logged with its reason), failed analyses retry (a failed Whisper pass
 alone, keeping the paid analysis), a file gone here and in the cloud is marked lost and skipped, and a
-Drive folder pulls incrementally (**pull-media**), so the same command can run on a schedule.
+Drive folder pulls incrementally (**pull-media**), so the same command can run on a schedule. A Drive folder larger
+than the free disk goes in rounds: `--max-gb 20`, describe and finish, `sync-brand --free`, then run it again.
 
 A folder can be anywhere (another drive too): its files are copied in and, with R2 keys, pushed, so
 afterwards the user can delete it, and `node tools/sync-brand.mjs --free <brand dir>` deletes the local
 copies the bucket holds (Studio streams them; tools fetch them back).
+
+**Playbook:** a brand whose `inputs/uploads.json` has `"playbook": { "org": "<workspace slug>", "board": "<root board
+token>" }` (key `<WS>_PLAYBOOK_API_KEY`) keeps each new file's original in Playbook, in the `--board` path under the root (`/…`: from the top level;
+made when missing; default `ADPK`), and writes its title, description and tags there once it is described.
+Those originals never go to R2: `sync-brand --free` deletes the local copy, and tools and Studio fetch it back from
+Playbook when needed.
 
 Pass `--generated` only for what ADPK made (the user says so, or it comes from an ad's folder; never
 guess from file names), `--swipe` for ads or posts to replicate (**replicate-ad**;

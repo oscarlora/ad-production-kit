@@ -59,10 +59,13 @@ const VOCAB = (vocab) => (vocab.length ? `\nVOCABULARY — names that may be spo
 
 const SFX_MAX = 10; // s; a standalone audio file this short is most likely a sound effect
 const brandOf = (brand) => (brand ? `the brand "${brand}"` : 'a brand');
+// The descriptor field (it becomes the filename), led by the name the file came with when that name says what it is.
+const DESCRIPTOR = (how, examples, original) => `- descriptor: a 3–6 word literal noun phrase naming the file ${how}(becomes its filename), e.g. ${examples}.${original
+  ? ` The file came named ${JSON.stringify(original)}: if that name says what it is (a title, artist, piece, product or place; not a camera, download or export name like "IMG_1234" or "video (3)"), start with it and add what it is, up to 10 words, e.g. "chopin nocturne op 9 no 2 slow solo piano".` : ''}`;
 
 // An image, or a video's proxy (sound = false when it has no audio, or silence; transcribe = false when
 // its track gets its own sound call). vocab = names that may be spoken.
-export function buildPrompt(type, { brand, scenes = [], roster = { products: [], people: [] }, duration, sound = true, transcribe = true, vocab = [] }) {
+export function buildPrompt(type, { brand, scenes = [], roster = { products: [], people: [] }, duration, sound = true, transcribe = true, vocab = [], original }) {
   const video = type === 'video';
   return [
     `You catalog media for ${brandOf(brand)}'s ad-creative library. Study the ${type} and reply with ONLY the JSON object in the schema. Write every text field in English.`,
@@ -72,7 +75,7 @@ export function buildPrompt(type, { brand, scenes = [], roster = { products: [],
     HONESTY,
     '',
     'FIELDS',
-    '- descriptor: a 3–6 word literal noun phrase naming the file (becomes its filename), e.g. "chicken bowl top-down on linen".',
+    DESCRIPTOR('', '"chicken bowl top-down on linen"', original),
     video ? VIDEO_SECTIONS(scenes, duration) : IMAGE_SECTIONS,
     '- products: exact names of known products present ([] if none).',
     '- people: exact names of known people present ([] if none).',
@@ -95,7 +98,7 @@ const AUDIO_SECTIONS = [
 // A standalone audio file (described, named, and transcribed unless transcribe = false), or any audio
 // track to transcribe only (a video's, a long file's). vocab = names that may be spoken. part = { index, of } for one part of a
 // long track; strict = the retry after a repetition loop.
-export function buildAudioPrompt({ brand, vocab = [], duration, standalone = false, transcribe = true, part = null, strict = false }) {
+export function buildAudioPrompt({ brand, vocab = [], duration, standalone = false, transcribe = true, part = null, strict = false, original }) {
   return [
     standalone
       ? `You catalog an audio file for ${brandOf(brand)}'s ad-creative library, so an editor can find the right track or sound for an ad. Listen to all of it and reply with ONLY the JSON object in the schema. Write every text field in English.`
@@ -107,7 +110,7 @@ export function buildAudioPrompt({ brand, vocab = [], duration, standalone = fal
     `${HONESTY} ${LISTENING}`,
     '',
     'FIELDS',
-    ...(standalone ? ['- descriptor: a 3–6 word literal noun phrase naming the file by what it is and how it sounds (becomes its filename), e.g. "tense orchestral trailer build", "lo-fi hip-hop piano beat", "fast air whoosh", "calm female voice-over".', `- ${AUDIO_SECTIONS}`] : []),
+    ...(standalone ? [DESCRIPTOR('by what it is and how it sounds ', '"tense orchestral trailer build", "lo-fi hip-hop piano beat", "fast air whoosh", "calm female voice-over"', original), `- ${AUDIO_SECTIONS}`] : []),
     ...(transcribe ? SPEECH_FIELDS(duration) : ['- has_speech: true only if a human voice clearly speaks words (sung lyrics are not speech). language "", sentences []: the speech is transcribed separately.']),
     part ? '- speakers: every speaker label you used, each { label, voice } — voice = gender, approximate age, accent, pitch, pace, role (e.g. "interviewer"), so the parts can be matched up later.' : null,
     strict ? '\nREPETITION LIMIT: an earlier attempt looped on one word. If the audio really keeps repeating a word or phrase, write it 5 times, add "…", and move on to what comes next.' : null,
@@ -165,16 +168,16 @@ export const MERGE_SCHEMA = obj({ speakers: arr(obj({ part: { type: 'integer' },
 // Local analysis (analyze-media in local mode): the agent describes the file from what this computer made of it,
 // following the same rules. pack: the inputs analyze-media lists in the brief (sheets, keyframes, sound, speech).
 const LOCAL_SOUND = 'You cannot hear the file. Its sound comes as "sound" (what a sound classifier heard every 2 s: label and score, 0.55–1; scores under ~0.6 are weak, so trust them only when nearby windows agree), "loudness" (dB per second; under about −60 is silence) and "speech" (what local Whisper heard, with times). Describe only what they show; never invent music, tone of voice or effects.';
-export function buildLocalPrompt(type, { brand, roster = { products: [], people: [] }, scenes = [], duration, grid } = {}) {
+export function buildLocalPrompt(type, { brand, roster = { products: [], people: [] }, scenes = [], duration, grid, original } = {}) {
   const body = type === 'image'
-    ? ['Look at the image ("file").', '', 'FIELDS', '- descriptor: a 3–6 word literal noun phrase naming the file (becomes its filename), e.g. "chicken bowl top-down on linen".', IMAGE_SECTIONS]
+    ? ['Look at the image ("file").', '', 'FIELDS', DESCRIPTOR('', '"chicken bowl top-down on linen"', original), IMAGE_SECTIONS]
     : type === 'video'
       ? [`You see the ${duration} s video as "sheets": every ${grid.everyNth}th frame, ${grid.cols} across × ${grid.rows} down per sheet, read left to right, top to bottom; frame k (0-based, counting on across sheets) is at k × ${grid.interval} s. Use them for motion and timing. "keyframes" holds one sharp frame per scene: read on-screen text and fine detail there. ${LOCAL_SOUND}`,
-        '', 'FIELDS', '- descriptor: a 3–6 word literal noun phrase naming the file (becomes its filename), e.g. "chicken bowl top-down on linen".',
+        '', 'FIELDS', DESCRIPTOR('', '"chicken bowl top-down on linen"', original),
         `- scenes — describe EXACTLY these ${scenes.length} scenes, one entry per index with its start/end copied as given:\n${scenes.map((s, i) => `  ${i}: ${s.start}s–${s.end}s`).join('\n')}`,
         `  Each description is exhaustive, detailed enough to recreate the scene: at least 80 words, plus 40 for every 10 s past 5 s. Three parts, in this order, each starting with its label and a colon. APPEARANCE: setting and background, every subject (${PERSON_RULE}), food/product (${PRODUCT_RULE}), props, framing, camera angle and distance, light, color, medium, on-screen text VERBATIM. MOTION: start state, every action and gesture with its time ("at 7.2 s she…"), camera movement or none, text animating in or out, how the scene starts and ends. SOUND: voices, music, effects and silences in this range, from the sound inputs. Never write SPEECH: the speech is added from Whisper.`]
       : [`Describe the audio file from its sound inputs only. ${LOCAL_SOUND}`, '', 'FIELDS',
-        '- descriptor: a 3–6 word literal noun phrase naming the file by what it is (becomes its filename), e.g. "upbeat electronic dance track", "calm female voice-over".',
+        DESCRIPTOR('by what it is ', '"upbeat electronic dance track", "calm female voice-over"', original),
         '- sections — { label, text } in plain literal sentences: "Content" (music, a sound effect or speech, and what), "Timeline" (what happens when: starts, stops, loud and quiet stretches), "Ad fit" (the ad moments it suits).'];
   return [
     `You catalog media for ${brandOf(brand)}'s ad-creative library. Reply by writing ONLY a JSON object that fits "schema" to the "out" path. Write every text field in English.`,

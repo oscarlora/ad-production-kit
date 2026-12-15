@@ -57,9 +57,9 @@ export function vocabulary(mediaDir) {
 
 // keys = analysisKeys(). → { descriptor, sections, has_speech, language, sentences, model }. Only the
 // transcript is split: a description stays whole, so it hears the whole track.
-export async function describeAudio(keys, track, { brand, vocab = [] } = {}) {
+export async function describeAudio(keys, track, { brand, vocab = [], original } = {}) {
   const long = track.duration > LONG;
-  const out = await soundCall(keys, track.path, { brand, vocab, standalone: true, transcribe: !long, duration: track.duration });
+  const out = await soundCall(keys, track.path, { brand, vocab, standalone: true, transcribe: !long, duration: track.duration, original });
   if (!long || !out.has_speech) return out;
   const t = await transcribeAudio(keys, track, { brand, vocab });
   return { ...out, ...t, model: [...new Set([out.model, ...t.model.split(' + ')])].join(' + ') };
@@ -105,11 +105,11 @@ export async function transcribeAudio(keys, track, { brand, vocab = [] } = {}) {
 
 // A cut-off or looping reply is retried once with a repetition limit at temperature 1; loops left
 // after that are collapsed.
-async function soundCall(keys, path, { brand, vocab, standalone = false, transcribe = true, duration, part }) {
+async function soundCall(keys, path, { brand, vocab, standalone = false, transcribe = true, duration, part, original }) {
   const secs = duration ? round(duration, 1) : null;
   const ask = async (strict) => {
     const { out, model } = await generateJSON(keys, {
-      parts: [filePart(path, 'audio/mpeg'), { text: buildAudioPrompt({ brand, vocab, duration: secs, standalone, transcribe, part, strict }) }],
+      parts: [filePart(path, 'audio/mpeg'), { text: buildAudioPrompt({ brand, vocab, duration: secs, standalone, transcribe, part, strict, original }) }],
       schema: buildAudioSchema({ standalone, part: !!part }),
       maxOutputTokens: 8000 + Math.round(25 * (secs || PART)), // thinking counts too; a loop hits this in seconds, not minutes
       ...(strict ? { temperature: 1 } : {}),

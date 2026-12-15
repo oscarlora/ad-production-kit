@@ -17,7 +17,8 @@ import { fileURLToPath } from 'node:url';
 
 export const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
 
-export function die(message) { console.error(`ERROR: ${message}`); process.exit(1); }
+export const failure = { message: '' }; // what die() last said, for exit handlers (providers.mjs's render marker)
+export function die(message) { failure.message = String(message); console.error(`ERROR: ${message}`); process.exit(1); }
 export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 // ---------- external binaries ----------
@@ -317,7 +318,8 @@ export function findBrandDir(workspace, name) {
   return hit ? join(wsDir, hit) : null;
 }
 
-// inputs/uploads.json pins where a brand's ads upload: { drive: { folder }, notion: { board | boardId } }.
+// inputs/uploads.json pins where a brand's ads upload: { drive: { folder }, notion: { board | boardId } }, and
+// where its media originals live (playbook: lib/playbook.mjs).
 // `p` is any path inside the brand; {} when the file is missing.
 export function readUploads(p) {
   const f = join(brandDirFrom(p), 'inputs', 'uploads.json');
