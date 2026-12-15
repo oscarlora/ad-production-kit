@@ -126,11 +126,12 @@ async function finish(res) {
   took('vectors and index');
   console.log(`catalog: ${n} assets · analysis ${local ? 'local' : spendText()}${res.failed.length ? ` · ${res.failed.length} failed analysis (re-run to retry)` : ''}`);
 
-  // 5. Studio's preview copies of the new videos (after analysis renamed them; they sync), then push the library (only
+  // 5. Studio's preview copies of the new videos (after analysis renamed them; they sync to R2; a brand synced through
+  // Playbook gets none, Studio makes one when a clip opens), then push the library (only
   // it: the rest of the brand goes up with its own work) to R2 when the workspace has creds, or to the brand's Playbook — originals only when some
   // were added or renamed.
   const newVideos = [...new Set([...newIds, ...res.done.map((d) => d.id)])].map((id) => readRecord(paths, id)?.file?.name).filter((f) => f && typeOf(f) === 'video').map((f) => join(media, f));
-  if (newVideos.length) { node('edit-video.mjs', ['previews', ...newVideos]); took('preview copies'); }
+  if (newVideos.length && !syncStoreFor(brand)) { node('edit-video.mjs', ['previews', ...newVideos]); took('preview copies'); }
   if (pb) {
     const s = await syncToPlaybook(paths);
     console.log(`Playbook: ${s.uploaded} uploaded · ${s.updated} descriptions written${s.failed.length ? ` · ${s.failed.length} failed (re-run to retry):\n  ${s.failed.join('\n  ')}` : ''}`);

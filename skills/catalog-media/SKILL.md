@@ -57,7 +57,7 @@ as its source.
 
 Analysis is local unless the workspace sets `<WS>_ANALYSIS=gemini` (then Gemini on sunra.ai does it in the same run, paid; `<WS>_SUNRA_API_KEY`). Locally,
 the run stops after writing one brief per file, `_catalog/.local/<id>.json`, and lists them: its `prompt` (the rules),
-`schema`, and inputs: the image (`file`), or a video's `sheets` (every 10th frame), `keyframes` (one sharp frame per
+`schema`, and inputs: the image (`file`), or a video's `sheets` (8 frames a second), `keyframes` (one sharp frame per
 scene, for on-screen text) and its sound (`sound` labels, `loudness`, `speech`). Each brief is answered by writing
 JSON to its `out` path; then run the same command without `--source` to save them and finish. Files cataloged before
 and still undescribed get briefs with `analyze-media.mjs --media <…/media> --all`.

@@ -11,7 +11,7 @@
 //
 // Derivatives (keyed by id, under _catalog/):
 //   image → thumbs/<id>.jpg (~400px)  proxies/<id>.jpg (~1536px, what Gemini analyzes)
-//   video → thumbs/<id>.jpg (poster)  keyframes/<id>_NN.jpg (one per scene)  sprites/<id>_N.jpg (every 10th frame)
+//   video → thumbs/<id>.jpg (poster)  keyframes/<id>_NN.jpg (one per scene)  sprites/<id>_N.jpg (8 fps)
 //   audio → peaks/<id>.json (waveform)
 import { statSync, writeFileSync, existsSync, copyFileSync, readdirSync, readFileSync, mkdirSync, mkdtempSync, rmSync, renameSync, constants } from 'node:fs';
 import { join, basename, extname, relative, resolve, sep } from 'node:path';
@@ -154,13 +154,13 @@ function sceneBounds(file, passCuts, duration) {
   if (duration) bounds.push(duration);
   return bounds;
 }
-// Every 10th frame, for scrubbing and for describing the clip from its sheets: 10 across and as many rows as keep a
-// sheet within ~2048 px (models see images shrunk to ~2000 px, so taller sheets lose detail); past MAX_SHEETS, spread
-// wider. spec: what videoPass makes; done(): the record's sprites once it has.
+// 8 frames a second (how footage is judged by eye), for scrubbing and for describing the clip from its sheets: 10 across
+// and as many rows as keep a sheet within ~2048 px (models see images shrunk to ~2000 px, so taller sheets lose detail);
+// past MAX_SHEETS (about 5 min of vertical video), spread wider. spec: what videoPass makes; done(): the record's sprites once it has.
 function spriteSheets(paths, id, meta) {
   const frameH = Math.round(192 * (meta.height / meta.width || 0.5625));
-  const cols = 10, rows = Math.max(1, Math.floor(2048 / frameH)), MAX_SHEETS = 10;
-  const interval = Math.max(10 / (meta.fps || 30), (meta.duration || 0) / (cols * rows * MAX_SHEETS));
+  const cols = 10, rows = Math.max(1, Math.floor(2048 / frameH)), MAX_SHEETS = 40;
+  const interval = Math.max(1 / Math.min(8, meta.fps || 30), (meta.duration || 0) / (cols * rows * MAX_SHEETS));
   const mine = () => readdirSync(paths.sprites).filter((f) => f === `${id}.jpg` || new RegExp(`^${id}_\\d+\\.jpg$`).test(f));
   for (const f of mine()) rmSync(join(paths.sprites, f));
   return {
