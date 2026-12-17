@@ -1,10 +1,11 @@
 // Board data: ad records plus batch-plan slots not made yet, each with its persona's details and its files.
 // Returned paths are brand-relative (POSIX), for the /file route.
 import { readdirSync, readFileSync, statSync } from 'node:fs';
-import { basename, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { mediaType } from '../client/api.js';
 import { adRest } from '../client/format.js';
 import { isSeparator, tableCells } from '../markdown.js';
+import { cloudFiles } from './brands.js';
 import { repoRoot } from './root.js';
 import { catalogLib } from './tools.js';
 
@@ -18,7 +19,7 @@ function parsePersonaTable(md) {
   const rows = md.split('\n').filter((l) => l.trim().startsWith('|')).map(tableCells);
   if (rows.length < 3) return [];
   const heads = rows[0].map((h) => h.toLowerCase());
-  const KEY = { name: 'name', age: 'age', gender: 'gender', 'awareness stage': 'awareness', 'physical pain': 'pain', 'emotional pain': 'feels', 'desired outcome': 'wants', objection: 'but' };
+  const KEY = { name: 'name', age: 'age', gender: 'gender', 'awareness stage': 'awareness', 'physical pain': 'pain', 'emotional pain': 'feels', 'desired outcome': 'wants', 'core driver': 'driver', objection: 'but' };
   return rows.slice(1).filter((vals) => !isSeparator(vals)).map((vals) => {
     const rec = {};
     heads.forEach((h, i) => { if (KEY[h]) rec[KEY[h]] = vals[i] || ''; });
@@ -54,23 +55,28 @@ function personaDetail(list, slug) {
 
 const posix = (p) => p.split(sep).join('/');
 
-// The ad's files: the ones its record names, else its exported ones (final/, then the folder: <id>_<initials>_V1_…), one per
-// file name. [{ abs, mtime, version, place }]: version from "<id>_V2_…" (place Feed, or Story when it ends _Story) or
+// The ad's files, here or freed to the bucket (cloudFiles): the ones its record names, else its exported ones (final/,
+// then the folder: <id>_<initials>_V1_…), one per file name; a freed one's mtime is 0. [{ abs, mtime, version, place }]: version from "<id>_V2_…" (place Feed, or Story when it ends _Story) or
 // an upload name ("ID-2_STORY.png", whose place is Story), else the file's own name; the record's first file is the one shown.
-function filesOf(rec, folderAbs) {
+function filesOf(rec, folderAbs, brandDirAbs) {
+  const cloud = cloudFiles(brandDirAbs), inCloud = (abs) => cloud.get(posix(relative(brandDirAbs, dirname(abs))))?.has(basename(abs));
   const named = [rec?.generation?.output, ...(rec?.generation?.outputs || [])].filter(Boolean).map((p) => resolve(repoRoot(), p));
   const exported = named.length || !folderAbs ? [] : [join(folderAbs, 'final'), folderAbs].flatMap((dir) => {
-    try { return readdirSync(dir).filter((n) => /^V\d+_/.test(adRest(n) || '') && ['image', 'video'].includes(mediaType(n))).map((n) => join(dir, n)); } catch { return []; }
+    let here = [];
+    try { here = readdirSync(dir); } catch {}
+    const names = new Set([...here, ...(cloud.get(posix(relative(brandDirAbs, dir))) || [])]);
+    return [...names].filter((n) => /^V\d+_/.test(adRest(n) || '') && ['image', 'video'].includes(mediaType(n))).map((n) => join(dir, n));
   });
   const seen = new Set(), out = [];
   for (const abs of [...named, ...exported]) {
     const name = basename(abs);
     if (seen.has(name)) continue;
-    try { if (!statSync(abs).isFile()) continue; } catch { continue; }
+    let mtime = 0;
+    try { const st = statSync(abs); if (!st.isFile()) continue; mtime = st.mtimeMs; } catch { if (!inCloud(abs)) continue; }
     seen.add(name);
     const m = /_V(\d+)_/.exec(name) || /-(\d+)_([A-Z]+)\.\w+$/.exec(name);
     const place = m?.[2] ? m[2][0] + m[2].slice(1).toLowerCase() : m ? (/_Story\.\w+$/.test(name) ? 'Story' : 'Feed') : '';
-    out.push({ abs, mtime: statSync(abs).mtimeMs, version: m ? `V${m[1]}` : name.replace(/\.\w+$/, ''), place });
+    out.push({ abs, mtime, version: m ? `V${m[1]}` : name.replace(/\.\w+$/, ''), place });
   }
   return out;
 }
@@ -129,7 +135,7 @@ export async function boardData(brandDirAbs) {
       refs: (r.refs || r.generation?.refs || []).map((ref) => brandRel(brandDirAbs, ref)),
       prompt: promptOf(r),
     };
-    const files = filesOf(r, folder && join(outputs, folder));
+    const files = filesOf(r, folder && join(outputs, folder), brandDirAbs);
     if (files[0]) {
       ad.img = posix(relative(brandDirAbs, files[0].abs));
       ad.imgVersion = files[0].mtime; // cache-buster

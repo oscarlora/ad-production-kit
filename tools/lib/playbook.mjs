@@ -16,10 +16,12 @@ export function playbookFor(p) {
 }
 
 function createPlaybook({ key, org, root }) {
-  // One API call: JSON in and out; waits out the rate limit (120/min) and retries server errors.
+  // One API call: JSON in and out; waits out the rate limit (120/min) and retries server and network errors.
   async function api(method, path, body) {
     for (let i = 1; ; i++) {
-      const r = await fetch(`${API}/${org}/${path}`, { method, headers: { authorization: `Bearer ${key}`, ...(body && { 'content-type': 'application/json' }) }, body: body && JSON.stringify(body) });
+      const r = await fetch(`${API}/${org}/${path}`, { method, headers: { authorization: `Bearer ${key}`, ...(body && { 'content-type': 'application/json' }) }, body: body && JSON.stringify(body) })
+        .catch((e) => { if (i < 8) return null; throw e; });
+      if (!r) { await sleep(Math.min(5000 * 2 ** i, 180e3)); continue; }
       if (r.ok) return r.status === 204 ? null : r.json();
       if (r.status === 402) throw new Error('Playbook: the monthly API quota is used up (resets with the billing month)');
       if ((r.status === 429 || r.status >= 500) && i < 5) { await sleep(1000 * (Number(r.headers.get('retry-after')) || 2 ** i)); continue; }
@@ -68,8 +70,8 @@ function createPlaybook({ key, org, root }) {
         if (!r.ok && r.status !== 308) throw new Error(`Playbook upload of ${basename(file)} -> HTTP ${r.status}: ${(await r.text()).slice(0, 200)}`);
         return r;
       };
-      // A piece that fails (a dropped connection, a server error) is sent again, up to 4 tries.
-      const retried = async (send) => { for (let i = 1; ; i++) { try { return await send(); } catch (e) { if (i === 4 || / HTTP 4/.test(e.message)) throw e; await sleep(5000 * i); } } };
+      // A piece that fails (a dropped connection, a server error) is sent again, waiting longer each time (~10 min in all).
+      const retried = async (send) => { for (let i = 1; ; i++) { try { return await send(); } catch (e) { if (i === 8 || / HTTP 4/.test(e.message)) throw e; await sleep(Math.min(5000 * 2 ** i, 180e3)); } } };
       if (prep.multipart_upload_id) {
         for (const part of [...prep.parts].sort((x, y) => x.part_number - y.part_number)) {
           await retried(() => put(part.url, (part.part_number - 1) * prep.part_size, Math.min(size, part.part_number * prep.part_size)));
@@ -123,9 +125,9 @@ function assetText(rec) {
   return { title: `${rec.id} ${descriptor}`, description: lines.filter(Boolean).join('\n\n'), tags: [...new Set([...(rec.products || []), ...(rec.tags || [])])] };
 }
 
-// Uploads every original marked for Playbook and not there yet (playbook.board, no token), then writes each
-// described record's title, description and tags onto its asset when they changed. → { uploaded, updated, failed }.
-export async function syncToPlaybook(paths) {
+// Uploads every original marked for Playbook and not there yet (playbook.board, no token; only `ids` when given), then
+// writes each described record's title, description and tags onto its asset when they changed. → { uploaded, updated, failed }.
+export async function syncToPlaybook(paths, { ids } = {}) {
   const pb = playbookFor(paths.media);
   const out = { uploaded: 0, updated: 0, failed: [] };
   if (!pb) return out;
@@ -133,6 +135,7 @@ export async function syncToPlaybook(paths) {
     try {
       let { token, board, synced } = rec.playbook;
       if (!token) {
+        if (ids && !ids.includes(rec.id)) continue;
         const file = join(paths.media, rec.file.name);
         if (!existsSync(file)) continue;
         ({ token } = await pb.upload(file, { board: await pb.board(board), title: assetText(rec).title }));

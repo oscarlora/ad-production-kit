@@ -38,13 +38,13 @@ alone, keeping the paid analysis), a file gone here and in the cloud is marked l
 Drive folder pulls incrementally (**pull-media**), so the same command can run on a schedule. A Drive folder larger
 than the free disk goes in rounds: `--max-gb 20`, describe and finish, `sync-brand --free`, then run it again.
 
-A folder can be anywhere (another drive too): its files are copied in and, with R2 keys, pushed, so
+A folder can be anywhere (another drive too): its files are copied in and pushed to the brand's store (AGENTS.md), so
 afterwards the user can delete it, and `node tools/sync-brand.mjs --free <brand dir>` deletes the local
-copies the bucket holds (Studio streams them; tools fetch them back).
+copies the store holds (Studio streams them; tools fetch them back).
 
 **Playbook:** a brand whose `inputs/uploads.json` has `"playbook": { "org": "<workspace slug>", "board": "<root board
 token>" }` (key `<WS>_PLAYBOOK_API_KEY`) keeps each new file's original in Playbook, in the `--board` path under the root (`/…`: from the top level;
-made when missing; default `ADPK`), and writes its title, description and tags there once it is described.
+made when missing; default `ADPK`, or for `--generated` files the board its `playbook.generated` names per type, e.g. `{"image": "/IA / Images", "video": "/IA / Video"}`), and writes its title, description and tags there once it is described.
 Those originals never go to R2: `sync-brand --free` deletes the local copy, and tools and Studio fetch it back from
 Playbook when needed.
 

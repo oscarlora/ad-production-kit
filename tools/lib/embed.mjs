@@ -23,7 +23,8 @@ async function load() {
   const config = await T.AutoConfig.from_pretrained(REPO);
   config.vision_config = config.audio_config = null; // text only: the vision and audio encoders never download
   const [model, tokenizer] = await Promise.all([
-    T.AutoModel.from_pretrained(REPO, { config, device: 'cpu', dtype: 'q4' }),
+    // No memory arena: with texts of every length, onnxruntime's arena otherwise grows to tens of GB.
+    T.AutoModel.from_pretrained(REPO, { config, device: 'cpu', dtype: 'q4', session_options: { enableCpuMemArena: false } }),
     T.AutoTokenizer.from_pretrained(REPO),
   ]);
   return { model, tokenizer };
@@ -34,11 +35,12 @@ export async function embed(texts) {
   const { model, tokenizer } = await (loaded ||= load());
   const order = texts.map((_, i) => i).sort((a, b) => texts[a].length - texts[b].length);
   const out = new Array(texts.length);
-  for (let i = 0; i < order.length; i += 8) {
-    const batch = order.slice(i, i + 8);
-    const { sentence_embedding: e } = await model(await tokenizer(batch.map((n) => texts[n]), { padding: true, truncation: true }));
+  for (let i = 0; i < order.length; i += 4) {
+    const batch = order.slice(i, i + 4);
+    const { sentence_embedding: e } = await model(await tokenizer(batch.map((n) => texts[n]), { padding: true, truncation: true, max_length: 2048 }));
     const d = e.dims[1];
     batch.forEach((n, k) => { out[n] = Float32Array.from(e.data.subarray(k * d, (k + 1) * d)); });
+    e.dispose?.();
   }
   return out;
 }

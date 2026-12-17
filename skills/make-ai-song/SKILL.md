@@ -22,7 +22,8 @@ concrete scenes (a 3am clock). Write it as `concept.md`'s CONCEPT section.
 
 `concept.md`'s **LYRICS** section: one table, `| # | Part | Who | Line |`, a row per sung or spoken
 line (Part is Suno's section, e.g. `Verse 1: bouncy`; Who is the singer or speaker). Studio shows it on
-Lyrics. Follow **write-copy** for voice and claims. Song rules:
+Lyrics. Follow **write-copy** for voice and claims; check every ingredient, number and claim sung against the
+product's current label (`products/<product>.md`) before making the song. Song rules:
 
 - **Length:** about 110–130 sung words gives a 2-minute mid-tempo song. Suno ignores "short" or a
   BPM in the prompt: change the word count.
@@ -42,14 +43,15 @@ onto the lyrics' own words, so a misheard word keeps the lyric's spelling):
 
     python3 tools/edit-song.py timing --take <ad>/music/song-suno.mp3 --lyrics <ad>/music/song-suno.mp3.lyrics.txt --out <ad>/music/song-final.mp3
 
-## 4. Look
+## 4. Sheets
 
-1. **Hero sheet:** the main character in **make-ai-animation** step 4's layout, plus any other age the story needs.
+Sheets and their crops as in **write-image-prompt**'s Sheets, with:
+
+1. **Hero sheet:** the main character, plus any other age the story needs.
    Styles: **make-ai-animation** step 1's list.
-2. **Cast sheet:** everyone else on one sheet, with the hero sheet as the style reference.
-3. **Product:** never generated; crop it into `sheets/product.png` (**write-prompt**'s product rules).
-4. **Crops:** cut each sheet into single views in `sheets/` (`<who>-face.png`, `<who>-body.png`, `<setting>-front.png`,
-   the product's front). Prompts get these, never a whole multi-view sheet: faces and places stay steadier.
+2. **After look:** once the product has worked, the hero shows it: a second sheet of the same person
+   visibly slimmer, about ten years younger and livelier (a brighter, fitted outfit). No change on screen, no interest.
+3. **Cast sheet:** everyone else on one sheet.
 
 ## 5. Storyboard
 
@@ -63,9 +65,11 @@ shots as 9:16 panels, no text in the pictures.
 
 Write each clip's plan, `clips/plans/clip-NN.json`, once its shots are directed (a line without one shows only its scene): a sidecar's shape (`tool`, `model`, `params`, `refs`,
 `prompt`) plus `out` (`clips/clip-NN.mp4`). Each clip starts from its line's still (below) on **HeyGen Video 1**
-(`heygen-video-1`); its refs: the still, then the face crops of who's in it and the product. Its prompt, in the model's layout (**write-video-prompt**), times each beat in its
+(`heygen-video-1`), or **Muse Video 2** (`muse-video-2`) for a 2D cartoon look; its refs: the still, then the crops of
+every character, setting and prop in it, never the still alone. Something that enters or changes mid-clip (a
+relative popping up, a new outfit) gets its own still from its sheet, one more ref named for the moment it appears. Its prompt, in the model's layout (**write-video-prompt**), times each beat in its
 timeline, filling the frame edge to edge, no voices: a character saying a quoted line mouths it silently, nobody else's lips move. Name
-what each reference is, and each character's look and mood in words. Direct it like a 1940s cartoon:
+what each reference is, and each character's mood in words. Direct it like a 1940s cartoon:
 act out each line literally and over the top (freezing: shivering, icy breath; on fire: sweat, steam;
 named details as close-ups: "diamonds and designer shoes" → the rings, then the heels), in period clothes for the scene (a 1940s nightgown in bed),
 the camera always moving (whip pans, push-ins, smash cuts), a new beat every 2-3 s.
@@ -73,8 +77,9 @@ Studio's Storyboard shows a card per line: its takes (a redo of line LL is `clip
 whole takes, and the file the edit plays there, ticked), led by a draft: a plan (`clips/plans/<same name>.json`) newer than its
 newest take, which the user checks before its Generate leaves you a comment: run that plan, one at a time, with its prompt saved to `prompts/clip-NN.txt`.
 A still made for a line (a keyframe) shows at the end of its card with how it was made: plan it under the line's name too
-(`clips/plans/clip-NN-sLL-kf.json`, its `out` the image, e.g. `refs/kf-LL.png`). Every clip gets one first, from the crops, each
-look named in words: make it at 1K and scale it to 70% (504x896), so it is as soft as the clips.
+(`clips/plans/clip-NN-sLL-kf.json`, its `out` the image, e.g. `refs/kf-LL.png`). Every clip gets one first, from the crops: make it at 1K and scale it to 70% (504x896), so it is as soft as the clips.
+No clip renders until you've checked its still against each sheet (faces, clothes, props); when one is off, remake the
+still, never patch the prompt.
 
     node tools/generate-video.mjs --model heygen-video-1 --prompt-file <ad>/prompts/clip-NN.txt --image <ref> … \
       --aspect 9:16 --duration <plan's> --out <ad>/clips/clip-NN.mp4 --timeout 1500
@@ -86,15 +91,18 @@ stay muted (the model adds voices); a shot with no one in it keeps its sound (ef
 
 Build it as clips land, but a clip goes in only once the user approves it (they review each, not you), unless
 they hand you a stretch to direct and place: then place each as it lands and they review the cut.
-Then look at its frames to find its cuts, and place each shot on its line.
+Then look at its frame sheets (AGENTS.md) to find its cuts, and place each shot on its line.
 
 1. Place the shots: write a plan (`{"clips":[{"file","starts":[song seconds of each shot],"end"}]}`), then
 
        node tools/edit-video.mjs place <ad>/edit.json --shots <ad>/shots.json
 
-   Let the last shot run to the end of the outro, slowed if needed. `check` the document for gaps
-   and look at a `frames` sheet.
-2. Captions (rules in **caption-video**), from the song's timing file:
+   Start on the first sung word: cut any near-silent lead-in (`cut --from 0 --to <s>`). `check` the document for
+   gaps and look at a `frames` sheet.
+2. **End card**, about 4 s after the last line: the real product (`sheets/product.png`) on light grey, the offer
+   above it and the guarantee below in the brand's fonts (map their files in the document's `fonts`), over the
+   take's outro (the Suno take past the final cut) fading out. Without it the ad stops dead.
+3. Captions (rules in **caption-video**), from the song's timing file:
 
        node tools/edit-video.mjs captions <ad>/edit.json --words <ad>/music/song-final.mp3.timing.json --max 6
 

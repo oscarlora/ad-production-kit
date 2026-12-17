@@ -35,7 +35,7 @@ const entry = { name: model, sunra: 'elevenlabs/sound-effects', fal: { [OP]: 'fa
 try {
   const { W } = workspaceKeys(args.out);
   const run = (q) => () => times(num * 2, async () => [(await queueJob(q, entry, OP, { text }, timeout)).audio.url]);
-  const { results, provider } = await runProviders({ entry, provider: args.provider, ws: W, sunra: run('sunra'), fal: run('fal') });
+  const { results, provider } = await runProviders({ entry, provider: args.provider, ws: W, out: args.out, sunra: run('sunra'), fal: run('fal') });
   const saved = await saveResults(results, args.out, { fallbackExt: 'mp3' });
   await writeSidecars(saved, { tool: 'generate-sfx', model, provider, prompt: text });
 } catch (e) { die(errorText(e)); }

@@ -79,7 +79,7 @@ function Viewer({ ws, brand, view, index, onStep, onClose }) {
         <div className="params">
           {cc.persona && <Param label="Persona">{words(cc.persona)}</Param>}
           {personaHead && <Param label="Who">{personaHead}</Param>}
-          {pd && [['Pain', pd.pain], ['Feels', pd.feels], ['Wants', pd.wants], ['But', pd.but]].filter(([, v]) => v).map(([k, v]) => <Param key={k} label={k}>{v}</Param>)}
+          {pd && [['Pain', pd.pain], ['Feels', pd.feels], ['Wants', pd.wants], ['Driver', pd.driver], ['But', pd.but]].filter(([, v]) => v).map(([k, v]) => <Param key={k} label={k}>{v}</Param>)}
           {cc.angle && <Param label="Angle">{words(cc.angle)}</Param>}
         </div>
         {(rec.meta?.headline || rec.meta?.primary_text) && (

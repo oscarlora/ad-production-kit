@@ -12,6 +12,24 @@ export function readJson(p, fallback) {
   try { return JSON.parse(readFileSync(p, 'utf8')); } catch { return fallback; }
 }
 
+// The brand's files the bucket held at its last sync (sync-brand's .sync-state.json), as brand-relative folder → names:
+// files freed here (sync-brand --free) still list, and the file route brings each back when it's asked for.
+const synced = new Map();
+export function cloudFiles(brandDirAbs) {
+  const p = join(brandDirAbs, '.sync-state.json');
+  let m;
+  try { m = statSync(p).mtimeMs; } catch { return new Map(); }
+  if (synced.get(p)?.m !== m) {
+    const dirs = new Map();
+    for (const rel of Object.keys(readJson(p, {})?.etags || {})) {
+      const i = rel.lastIndexOf('/'), d = rel.slice(0, i);
+      (dirs.get(d) || dirs.set(d, new Set()).get(d)).add(rel.slice(i + 1));
+    }
+    synced.set(p, { m, dirs });
+  }
+  return synced.get(p).dirs;
+}
+
 // True when abs sits inside base (both already absolute); guards ?p= traversal.
 export const within = (base, abs) => abs === base || abs.startsWith(base + sep);
 

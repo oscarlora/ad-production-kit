@@ -17,7 +17,7 @@ outlines, notebook ink, bold kinetic type…), the frame size and the length.
 
 ## 2. Script and storyboard
 
-The script goes straight into `storyboard.md`'s shot table, as in **make-ai-animation** step 2 (its
+The script goes straight into `storyboard.md`'s shot table, under a **STORYBOARD** heading (Studio's Script step shows only that section), as in **make-ai-animation** step 2 (its
 one-story rules apply). Each line shows as on-screen text, so without a voice, time each shot for the
 text to be read aloud (about 2.6 words a second); with one (**generate-voice**), time shots from its
 word timings, and never pad a shot with silence: the picture fits the voice's own time (only the end card
@@ -38,7 +38,8 @@ the person with the problem, then show it on them. Get the user's yes on the wor
   - **Text** track: each line as a text clip with `reveal` (words pop in) and `{word|#color}` on its key
     words, or with a voice, one `captions` clip whose words light up as spoken; in a band at the top with
     `anchor: 'top'`, so lines of any length keep their first line in place; the picture stays below it.
-    For a vertical Meta ad, text, faces, product and CTA stay inside the 4:5 safe zone (y 285–1635).
+    For a vertical Meta ad, text, faces, product and CTA stay inside the 4:5 safe zone (y 285–1635),
+    a caption band included when its line wraps to two.
   - **Picture** track: `{ type: 'custom', draw: 'shot', n, beats }` per shot. Beats
     (`{ name: [t, sound, dB?] }`) set when each motion happens (`env.mg.beat(c, name)`) and play that
     sound from `doc.sounds` at its onset, so a moved beat moves picture and sound together. A push or
@@ -47,13 +48,17 @@ the person with the problem, then show it on them. Get the user's yes on the wor
 - Something on every beat moves the way the line says it (a messenger rides the road as "rides" is
   read); vary motions and transitions from shot to shot. Show the thing itself, up close (the skin
   cracking, a cross-section), not only its symbol, and hold the result long enough to read.
+- Many items around one center (a clock, a map): push in on the one being said with a track `transform`
+  (`x`, `y`, `scale` keyframes) on the items' tracks and dim the center, so its line gets room for a simple
+  drawing that acts it out (a battery draining on "less with age", a level settling on "leveled"), placed
+  beside the item, never over it.
 - Every transition is motivated: a match cut (zoom until one shot's object is the next one's), a
   slice or fold into the next view, or a clean cut. A crossfade between unrelated scenes leaves a
   ghost of the last frame; the `zoom` transition shows the frame's edge.
 
 ## 4. Sounds
 
-One sound per kind of beat: libraries first (**search-media**), else **generate-sfx**, one file each
+Optional: a voiceovered ad can go without. One sound per kind of beat: libraries first (**search-media**), else **generate-sfx**, one file each
 in `sfx/`. List them in `doc.sounds` (`{ src, volume, dur }`; `dur` cuts a long take). Studio's Sounds
 step plays each take for the user to judge.
 

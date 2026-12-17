@@ -10,6 +10,7 @@ export const IcAlert = () => <svg {...base}><path d="M12 7v6M12 17h.01" /></svg>
 export const IcX = () => <svg {...base}><path d="M6 6l12 12M18 6L6 18" /></svg>;
 export const IcOpen = () => <svg {...base}><path d="M14 4h6v6M20 4l-9 9M10 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-4" /></svg>;
 export const IcChip = () => <svg {...base}><rect x="6" y="6" width="12" height="12" rx="2" /><path d="M9 2v4M15 2v4M9 18v4M15 18v4M2 9h4M2 15h4M18 9h4M18 15h4" /></svg>;
+export const IcCost = () => <svg {...base}><circle cx="12" cy="12" r="9" /><path d="M14.8 9.2c-.5-.9-1.5-1.4-2.8-1.4-1.6 0-2.7.8-2.7 2.1 0 1.3 1.2 1.8 2.7 2.1 1.6.3 2.8.8 2.8 2.1 0 1.3-1.2 2.1-2.8 2.1-1.3 0-2.4-.6-2.9-1.5M12 6v1.8M12 16.2V18" /></svg>;
 export const IcServer = () => <svg {...base}><rect x="3" y="4" width="18" height="7" rx="2" /><rect x="3" y="13" width="18" height="7" rx="2" /><path d="M7 7.5h.01M7 16.5h.01" /></svg>;
 export const IcFrame = () => <svg {...base}><rect x="7" y="3" width="10" height="18" rx="2" /></svg>;
 export const IcGrid = () => <svg {...base}><rect x="3" y="3" width="18" height="18" rx="2" /><path d="M3 9h18M3 15h18M9 3v18M15 3v18" /></svg>;

@@ -7,6 +7,7 @@ import { hasSound, keyed, val } from './doc.js';
 
 const db = (x) => 10 ** (x / 20);
 const STEP = 1 / 50; // automation resolution, s
+const EDGE = 0.01; // a cut's fade, s (one automation step in practice)
 
 // Drive param from fn(t) over timeline [a, b), starting at context time `when` (timeline a).
 function automate(param, fn, a, b, when, keyedValue) {
@@ -105,6 +106,9 @@ export function schedule(ctx, doc, sounds, { from = 0, to = doc.duration, when =
     return buses.get(tr);
   };
   const nodes = [];
+  // y carries on x's sound unbroken (a split left in place): no edge fade between them.
+  const seamless = (x, y) => x.track === y.track && x.src === y.src && x.rate === y.rate && Math.abs(y.at - x.end) < 1e-3
+    && Math.abs(y.in - (x.in + (x.end - x.at) * x.rate)) < 1e-3;
   for (const { c, buf } of sounds) {
     const a = Math.max(c.at, from), b = Math.min(c.end, to);
     if (b <= a) continue;
@@ -120,7 +124,9 @@ export function schedule(ctx, doc, sounds, { from = 0, to = doc.duration, when =
       offset = in0 + ((offset - in0) % (buf.duration - in0));
     } else if (offset >= buf.duration) continue;
     const g = ctx.createGain();
-    const fi = c.fadeIn || 0, fo = c.fadeOut || 0;
+    // A sound cut mid-wave clicks: a cut edge fades over EDGE unless the clip sets its own fade.
+    const fi = c.fadeIn ?? (c.in > 0 && !sounds.some((s) => seamless(s.c, c)) ? EDGE : 0);
+    const fo = c.fadeOut ?? (sounds.some((s) => seamless(c, s.c)) ? 0 : EDGE);
     const env = (t) => db(val(c.volume, t, 0)) * (fi ? Math.min(1, (t - c.at) / fi) : 1) * (fo ? Math.min(1, (c.end - t) / fo) : 1);
     automate(g.gain, env, a, b, when + (a - from), keyed(c.volume) || fi > 0 || fo > 0);
     voice(ctx, c, src).connect(g).connect(bus(c.track));

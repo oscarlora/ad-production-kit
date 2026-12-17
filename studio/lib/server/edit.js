@@ -3,7 +3,7 @@
 // scene) shares comments/ with the video's comments (t, box). Each function takes the ad's folder as adDir gives it;
 // the .md saves and comments also take the brand's inputs/ (its pages).
 import { spawn } from 'node:child_process';
-import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { basename, join, resolve } from 'node:path';
 import { AD_HEAD } from '../client/format.js';
 import { adFolders } from './ads.js';
@@ -111,6 +111,9 @@ export function removeComment(dir, id) {
   rmSync(join(dir, 'comments', `${id}.json`), { force: true });
 }
 
+// The ad's brief, where a pick's comment goes: storyboard.md, else its root .md.
+const briefOf = (dir) => (existsSync(join(dir, 'storyboard.md')) ? 'storyboard.md' : readdirSync(dir).find((f) => /\.md$/i.test(f) && f !== 'meta.md'));
+
 // The user picks the voiceover take (an animation's Voice step): voice.json { take } (relative to the ad folder), with a
 // comment on the storyboard so the agent retimes it to that take.
 export function pickVoice(dir, take) {
@@ -119,8 +122,40 @@ export function pickVoice(dir, take) {
   // take: the latest pick (animation's narration); picks: one per voice script (voice/<name>[-<letter>].*).
   const prev = readJson(join(dir, 'voice.json'), {}) || {}, name = basename(rel).replace(/(-[a-z])?\.[^.]+$/i, '');
   writeFileSync(join(dir, 'voice.json'), JSON.stringify({ take: rel, picks: { ...prev.picks, [name]: rel } }, null, 2) + '\n');
-  const brief = existsSync(join(dir, 'storyboard.md')) ? 'storyboard.md' : readdirSync(dir).find((f) => /\.md$/i.test(f) && f !== 'meta.md');
+  const brief = briefOf(dir);
   if (brief) saveComment(dir, { file: brief, text: `Picked the voice take ${basename(rel)}${brief === 'storyboard.md' ? ': retime the storyboard to it' : ''}.` });
+}
+
+// The user picks the sheet to use for a subject (a take: sheets/<subject>-<letter>.<ext>): sheets.json { <subject>:
+// "sheets/<file>" }, one per subject, with a comment on the brief so the agent hears.
+export const SHEET_TAKE = /^sheets\/([^/\\\0]+)-[a-z]\.(png|jpe?g|webp)$/i;
+export function pickSheet(dir, file) {
+  const rel = String(file || ''), m = SHEET_TAKE.exec(rel);
+  if (!m || !existsSync(join(dir, rel))) throw new Error('no such sheet');
+  const f = join(dir, 'sheets.json');
+  writeFileSync(f, JSON.stringify({ ...readJson(f, {}), [m[1]]: rel }, null, 2) + '\n');
+  const brief = briefOf(dir);
+  if (brief) saveComment(dir, { file: brief, text: `Approved the sheet ${basename(rel)} for ${m[1]}.` });
+}
+
+// A clip take the user approves for its clip (clips/clip-NN….<video>, or chunk-NN), saved in clips.json ({ "clip-NN": file }),
+// and when its plan says how it's placed (place: make-narrated-drama), edit-video approve (in the background, logged to
+// clips/plans/<take>.approve.log) remakes a 480p draft at 720p and places it; its comment tells the agent, and is closed then.
+const CLIP_TAKE = /^clips\/((?:clip|chunk)-\d+)[^/\\\0]*\.(mp4|mov|m4v|webm)$/i;
+export function pickClip(dir, file) {
+  const rel = String(file || ''), m = CLIP_TAKE.exec(rel);
+  if (!m || !existsSync(join(dir, rel))) throw new Error('no such clip');
+  const f = join(dir, 'clips.json');
+  writeFileSync(f, JSON.stringify({ ...readJson(f, {}), [m[1]]: rel }, null, 2) + '\n');
+  const brief = briefOf(dir);
+  const stem = basename(rel).replace(/\.\w+$/, ''), said = `Approved take ${stem} for ${m[1].replace('-', ' ')}.`;
+  if (!readJson(join(dir, 'clips', 'plans', `${stem}.json`), null)?.place) { if (brief) saveComment(dir, { file: brief, text: said }); return; }
+  const note = brief && saveComment(dir, { file: brief, text: `${said} Studio is remaking it at 720p if it's a 480p draft and placing it (edit-video approve): nothing to do unless this stays open.` });
+  mkdirSync(join(dir, 'clips', 'plans'), { recursive: true });
+  const log = openSync(join(dir, 'clips', 'plans', `${stem}.approve.log`), 'a');
+  spawn(process.execPath, [join(repoRoot(), 'tools', 'edit-video.mjs'), 'approve', join(dir, rel), ...(note ? ['--comment', note.id] : [])], { cwd: repoRoot(), detached: true, stdio: ['ignore', log, log] })
+    .on('error', () => {}).unref();
+  closeSync(log);
 }
 
 // The user's review of a footage.json scene: ticks ({ <check>: bool }, merged into theirs) and/or decision ('approved'
@@ -164,7 +199,8 @@ export async function saveEdit(dir, { file, text, expect }) {
 
 // An image ad's Approve / Unapprove: moves a render (with its same-stem prompt and its sidecar) between drafts/ and final/,
 // numbering it as the next V there (finals stay V1, V2, … with no gaps; a Story keeps its 4:5's V), repoints the record and the prompt's File name,
-// sets the record's status (approved while final/ holds a render, else pending-review) and refreshes the index.
+// sets the record's status (approved while final/ holds a render, else pending-review) and refreshes the index. An approved 4:5
+// leaves a comment on the brief, so the agent's review loop hears it and makes its Story.
 // Rebuild the brand's ads index (tools/record-ad.mjs), which also copies each ad's meta.md into its record.
 const refreshIndex = (outputs) => spawn(process.execPath, [join(repoRoot(), 'tools', 'record-ad.mjs'), '--index', outputs], { cwd: repoRoot(), stdio: 'ignore' }).on('error', () => {});
 const IMG = /\.(png|jpe?g|webp|gif)$/i;
@@ -185,6 +221,10 @@ export function moveRender(dir, file) {
     const left = stems('final').filter((n) => n !== stem && VER.test(n));
     const order = [...new Set(left.map(num))].sort((x, y) => x - y);
     left.forEach((n) => renames.push([`final/${n}`, `final/${setNum(n, order.indexOf(num(n)) + 1)}`]));
+    // a Story still in drafts follows its final 4:5's new V
+    const drafts = stems('drafts');
+    left.filter((n) => !STORY.test(n) && drafts.includes(`${n}_Story`))
+      .forEach((n) => renames.push([`drafts/${n}_Story`, `drafts/${setNum(n, order.indexOf(num(n)) + 1)}_Story`]));
   }
   // Through a temporary name first, so a renumbering never lands on a file not yet moved. The sidecar goes to the new
   // folder's gen/ (sidecarOf in tools/lib/providers.mjs), from there or from beside the render.
@@ -223,13 +263,15 @@ export function moveRender(dir, file) {
     writeFileSync(rec, JSON.stringify(r, null, 2) + '\n');
     refreshIndex(outputs);
   }
-  return { to, file: `${renames[0][1]}.${m[3]}` };
+  const brief = briefOf(dir), done = `${renames[0][1]}.${m[3]}`;
+  if (to === 'final' && !STORY.test(stem) && brief) saveComment(dir, { file: brief, text: `Approved ${basename(done)}: make its 9:16 Story (make-image-ad step 9).` });
+  return { to, file: done };
 }
 
-// Delete: a draft render (with its same-stem prompt), a generated clip or still in clips/ (with its sidecar unless
+// Delete: a draft render (with its same-stem prompt), a generated clip or still in clips/ or a sheet in sheets/ (with its sidecar unless
 // another file of the same stem still uses it) or a generation plan (clips/plans/), gone for good, here and from the bucket.
 export function discardRender(dir, file) {
-  const m = /^(drafts|clips)\/([^/\\\0]+)\.(png|jpe?g|webp|gif|mp4|mov|webm)$/i.exec(String(file || ''));
+  const m = /^(drafts|clips|sheets)\/([^/\\\0]+)\.(png|jpe?g|webp|gif|mp4|mov|webm)$/i.exec(String(file || ''));
   const plan = /^clips\/plans\/[^/\\\0]+\.json$/i.test(String(file || ''));
   if ((!m && !plan) || (m && m[1] === 'drafts' && !/^(png|jpe?g|webp|gif)$/i.test(m[3])) || !existsSync(join(dir, file))) throw new Error('no such generation');
   const [, sub, stem] = m || [];

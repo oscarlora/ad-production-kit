@@ -19,15 +19,13 @@ A reshot take replaces the old one: delete the old file, then catalog the folder
 A delivery filmed as one long take gets cut into one clip per scene (`Body 3.mp4`), each ending ~0.3 s after
 its last sound found by loudness (high-passed for an s), never at a transcript's word end, which runs early.
 A clip with several tries of its line: list every try (count them by loudness, since a transcript merges
-them) and judge each on a sheet of her eyes every ~0.25 s across the whole try, not a start, middle and
-end. Eyes down or off the lens means she's reading or rehearsing: never the take, however clean it sounds.
+them) and judge each by her eyes on its frame sheets (AGENTS.md) across the whole try. Eyes down or off the lens means she's reading or rehearsing: never the take, however clean it sounds.
 Record each try in the scene's `takes` (below), so the edit only ever uses the ones marked `use`.
 
 ## 2. Check against the script
 
 Per clip, all clips at once: its library record (`inputs/media/_catalog/json/<id>.json`, the one whose
-`file.original` is the clip's name) for what is said and shown, a sheet of its start, middle and end
-frames (ffmpeg) with the 4:5 crop and the Reels UI zone drawn (zones in **edit-video**, Text), and its
+`file.original` is the clip's name) for what is said and shown, its frame sheets (AGENTS.md) with the 4:5 crop and the Reels UI zone drawn (zones in **edit-video**, Text), and its
 levels (`ffmpeg -af volumedetect`). Then read the brief (`outputs/<ad>/<ID>_<initials>_V1_….md`): every hook, body line, CTA and
 B-roll needs a clip, except scenes the brief marks optional anywhere in their row ("Optional", "Only if …"; not delivered is fine) (EDITOR CLIPS are the editor's, and Studio leaves them out). Run every clip through the checklist, the same one Studio shows:
 

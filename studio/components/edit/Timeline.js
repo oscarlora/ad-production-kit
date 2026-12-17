@@ -12,10 +12,10 @@
 // A click on a track's name picks it (Shift or ⌘: several); ⌘G groups the picked tracks, ⇧⌘G takes them out of their group.
 // A group shows as a folder row over its tracks (indented), folded into it until opened: its chevron opens or folds them, its eye and speaker
 // act on all of them, its name drags the whole group and renames on a double click; a track dropped on it joins it.
-import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import { hasSound, keyed, tin } from '../../engine/doc.js';
 import { clock } from '../../lib/client/format.js';
-import { isTyping, storedMap, useStored } from '../../lib/client/hooks.js';
+import { isTyping, storedMap, useStored, useZoom } from '../../lib/client/hooks.js';
 import { IcEye, IcEyeOff, IcMute, IcRight, IcSound, IcTrash, IcUngroup } from '../icons.js';
 import Film from '../Film.js';
 import Wave from '../Wave.js';
@@ -243,10 +243,11 @@ export default function Timeline({ viewKey, doc, t, playing, comments, nums, lib
   const snapped = (e) => { const [x, s, tol] = timeAt(e); return e.shiftKey ? nearest(x) : Math.abs(s - x) <= tol ? s : x; };
   const scrubbed = (e) => (e.shiftKey ? nearest(timeAt(e)[0]) : timeAt(e)[0]);
 
-  // Zoom: 1 fits the edit in the timeline's width. The time under `keep.x` (px into the lanes' view) stays there.
+  // Zoom: 1 fits the edit in the timeline's width, down to single frames.
   const [left0] = useState(() => views.get(viewKey)?.left); // read before the effects below note the fresh view
-  const [zoom, setZoom] = useState(() => views.get(viewKey)?.zoom || 1);
-  const scroller = useRef(null), keep = useRef(null), now = useRef({});
+  const scroller = useRef(null), now = useRef({});
+  const view = () => { const el = scroller.current, name = el.querySelector('.tl-name').offsetWidth; return { el, name, w: el.clientWidth - name }; };
+  const [zoom, zoomBy] = useZoom(scroller, { dur, initial: views.get(viewKey)?.zoom || 1, max: () => (dur * doc.fps * PX_PER_FRAME) / view().w, lead: () => view().name });
   const noteView = () => scroller.current && views.set(viewKey, { zoom: now.current.zoom, left: scroller.current.scrollLeft });
   useEffect(() => { noteView(); }, [zoom]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { // back where it was, once the lanes have their width
@@ -256,20 +257,6 @@ export default function Timeline({ viewKey, doc, t, playing, comments, nums, lib
     return () => cancelAnimationFrame(id);
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
   now.current = { zoom, t, dur };
-  const view = () => { const el = scroller.current, name = el.querySelector('.tl-name').offsetWidth; return { el, name, w: el.clientWidth - name }; };
-  const zoomBy = (k, time, x) => {
-    const { w } = view(), z = Math.min(Math.max(1, (dur * doc.fps * PX_PER_FRAME) / w), Math.max(1, now.current.zoom * k));
-    keep.current = { time, x };
-    setZoom(z);
-  };
-  useLayoutEffect(() => {
-    const k = keep.current;
-    if (!k) return;
-    keep.current = null;
-    if (!scroller.current) return;
-    const { el, w } = view();
-    el.scrollLeft = (k.time / dur) * w * zoom - k.x;
-  }, [zoom]); // eslint-disable-line react-hooks/exhaustive-deps -- runs once per zoom step
   const [wide, setWide] = useState(800); // the lanes' width on screen (px)
   useEffect(() => {
     const ro = new ResizeObserver(() => scroller.current && setWide(view().w));
@@ -278,14 +265,8 @@ export default function Timeline({ viewKey, doc, t, playing, comments, nums, lib
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const zoomRef = useRef(zoomBy);
   zoomRef.current = zoomBy;
-  useEffect(() => {
+  useEffect(() => { // + and - zoom on the playhead, Shift+Z fits the edit
     const el = scroller.current;
-    const onWheel = (e) => { // a pinch arrives as a ctrl-wheel
-      if (!e.ctrlKey && !e.metaKey) return;
-      e.preventDefault();
-      const { name, w } = view(), x = e.clientX - el.getBoundingClientRect().left - name, { zoom: z, dur: d } = now.current;
-      zoomRef.current(Math.exp(-e.deltaY * 0.01), ((el.scrollLeft + x) / (w * z)) * d, x);
-    };
     const onKey = (e) => {
       if (isTyping(e) || e.metaKey || e.ctrlKey || e.altKey) return;
       const k = e.key === '=' || e.key === '+' ? 1.5 : e.key === '-' ? 1 / 1.5 : e.key === 'Z' ? 0 : null;
@@ -294,9 +275,8 @@ export default function Timeline({ viewKey, doc, t, playing, comments, nums, lib
       const { w } = view(), { zoom: z, t: at, dur: d } = now.current, x = (at / d) * w * z - el.scrollLeft;
       zoomRef.current(k, at, x >= 0 && x <= w ? x : w / 2);
     };
-    el.addEventListener('wheel', onWheel, { passive: false });
     document.addEventListener('keydown', onKey);
-    return () => { el.removeEventListener('wheel', onWheel); document.removeEventListener('keydown', onKey); };
+    return () => document.removeEventListener('keydown', onKey);
   }, []); // eslint-disable-line react-hooks/exhaustive-deps -- reads the current values through refs
   useEffect(() => { // ⌘G groups the picked tracks, ⇧⌘G ungroups them; Esc lets go of them
     if (!picks.length) return undefined;

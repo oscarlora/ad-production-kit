@@ -56,3 +56,9 @@ export function inSections(blocks, re) {
     return !!cur && re.test(cur);
   });
 }
+// The first table in a section whose name matches re: its header's cells and its rows'.
+export function sectionTable(blocks, re) {
+  const on = inSections(blocks, re), t = blocks.find((b, i) => on[i] && isTable(b.src));
+  const [head = [], ...rows] = t ? t.src.split('\n').map(tableCells).filter((c) => !isSeparator(c)) : [];
+  return { head, rows };
+}

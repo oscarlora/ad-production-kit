@@ -22,7 +22,8 @@ Every file here — skills, docs, code, comments — is as short and plain as it
 - Edit before adding: fold into existing lines and delete what the change makes redundant. No new
   file or rule when an edit will do.
 - Code: reuse `tools/lib`, no dead code, comment only what isn't obvious. Studio's look follows
-  `studio/DESIGN.md`.
+  `studio/DESIGN.md`; a change asked on one Studio card or page goes into the shared component it's built
+  from, so it applies everywhere.
 - Names: two or three words, action then object (`pull-media`, `make-image-ad`). A skill and its tool share
   the name whenever possible (`skills/pull-media/` ↔ `tools/pull-media.mjs`).
 - Before finishing, reread the change and cut anything not needed. Check that every `tools/` path
@@ -32,7 +33,8 @@ Every file here — skills, docs, code, comments — is as short and plain as it
 - Learnings go into ADPK (a skill, a tool or this file), or for one brand into its memory
   (**save-brand-memory**), never an agent's private memory. When an ad is done, tell the user what
   its revisions taught as the reasoning behind each call (what to do when, and why), not the
-  specific fix, and fold each into the skill or tool that owns it.
+  specific fix, each as a proposal naming the skill, tool or brand memory it would go in; fold in only
+  the ones they approve.
   Off the maintainer's machine, propose ADPK changes as a PR (`gh pr create`).
 
 ## How you reply
@@ -44,7 +46,10 @@ Every file here — skills, docs, code, comments — is as short and plain as it
 - **Generative:** give 3 deliberately different options by default, as a plain numbered list in
   chat, as the last thing in the reply. Ask questions in chat, never through a picker, question box
   or interview UI.
-- **Visual:** generated media (images, video, audio) shows in Studio as it lands; never hold it back to self-check — the user
+- **Visual:** generated media (images, video, audio) shows in Studio as it lands, and anything written elsewhere (a Notion
+  brief) or that you suggest (library hits: Studio's Media page with `?ids=`, **search-media**; a web find: its page,
+  one tab each) opens where it lives, in the app's built-in browser where there is one, in a new tab unless one already shows that
+  page: never navigate or close a tab you didn't open this session; never hold it back to self-check — the user
   judges and calls re-rolls (brief sub-agents the same way). In chat, say in one line what's ready
   and on which step; no embeds or links. Only while the user can't see Studio (from when they say they're on their
   phone until they say they're back), also put it in chat: send the files where the app can
@@ -54,8 +59,8 @@ Every file here — skills, docs, code, comments — is as short and plain as it
 
 ## Folder structure
 
-Brand work lives in `workspaces/`, which the repo never carries. It stays local, or syncs to the
-workspace's R2 bucket when it has one (see Operating principles).
+Brand work lives in `workspaces/`, which the repo never carries. It stays local, or syncs to the brand's
+store: its Playbook, or the workspace's R2 bucket (see Operating principles).
 
     workspaces/<WS>/
       _custom/           # the workspace's own skills and tools (extensions or changes to ADPK); load them when working it
@@ -92,6 +97,7 @@ Then reply with the plan: the steps in order, what you'll ask them, and that the
 - **make-ai-song** — song video ads
 - **make-ai-animation** — animated video ads, narrated or dialogue
 - **make-ai-slides** — slides video ads, a narrated explainer
+- **make-narrated-drama** — narrated drama video ads: a narrator tells a story that realistic AI actors act out
 - **make-motion-graphics** — coded motion graphics videos, nothing generated but sounds
 - **make-text-over-broll** — Text Over B-Roll video ads: text cards over B-roll or a stare, no one speaking
 - **replicate-ad** — an ad modeled on a reference the user wants to swipe
@@ -109,7 +115,7 @@ too, ends with its Meta copy (**write-meta-copy**) unless the brand's `memory.md
 Refresh the index (`node tools/record-ad.mjs --index <brand outputs/ dir>`) when a record's status changes.
 From the moment the ad's folder has a script, brief or edit until handoff, keep **edit-video**'s review
 loop (`comments --wait`) running in the background, restarted after each batch, so every comment the user
-leaves in Studio reaches you.
+leaves in Studio, and every image they approve there, reaches you.
 
 Steps (each owns its procedure and rules):
 
@@ -132,25 +138,33 @@ Steps (each owns its procedure and rules):
   not Suno or the media analysis), then, where a tool has it, the Vercel AI Gateway (`<WS>_AI_GATEWAY_API_KEY`; never
   suggest it); `--provider` forces one. A workspace's work runs only on its own `<WS>_` keys: when they're out of balance, stop and ask; use or offer
   another workspace's key only when the user asks for it (the Shared library has no keys: `ADPK_KEYS_FROM=<WS>` names who pays).
-- **Video: render at the tool's default tier, never upscale.** Video runs on Seedance 2.5 (MiniMax H3 Max,
-  sunra only, for flat 2D drawn scenes; HeyGen Video 1, sunra only), and on Gemini Omni 1.2 Flash to rework a video (its 720p takes are final). Seedance drafts at 480p; after approval, and only when the user asks, make the 1080p version of that same take (`generate-video.mjs --upgrade <clip>`, within 7 days),
+- **Video: render at the tool's default tier, never upscale.** Video runs on HeyGen Video 1 (sunra only; Muse Video 2 for 2D cartoons and when the user asks),
+  Seedance 2.5 where a workflow names it, MiniMax H3 Max for flat 2D drawn scenes, and Gemini Omni 1.2 Flash to rework a video (its 720p takes are final). Seedance drafts at 480p; after approval, and only when the user asks, make the 1080p version of that same take (`generate-video.mjs --upgrade <clip>`, within 7 days),
   or a fresh 720p take. Before choosing, tell them the difference in plain words: 720p usually does
   the job at well under half the price but is a new take, so it can come out slightly different;
   1080p keeps the approved take exactly. Never enlarge or upscale a take, or use it as a reference.
 - **Long renders** run in the foreground with `--timeout`. One that may outlast the shell's limit
-  runs as a tracked background command with a log; a killed render loses a paid task.
-- **Brand data syncs through R2 when the workspace has R2 keys** (recommended for everyone; teams need it).
-  Pull before working a brand (`node tools/sync-brand.mjs --pull workspaces/<WS>/<Brand>`;
-  `--originals` adds heavy media, which tools otherwise download one by one when they read it and
-  Studio streams, playing videos from their synced light copies; `--brands <WS>` lists brands) and
-  push when done (`--push`). `--free <brand dir>` deletes heavy files the bucket has an exact copy of,
-  keeping the computer light; every push does it for those unused for 14 days. Push never deletes: after renaming or deleting a folder, clear the old
-  one with `--remove <brand dir> <relpath>`. R2 is last-write-wins, so pull before you edit; pull and
-  `--free` never touch an ad being edited here. Without R2 keys, everything stays local.
+  runs as a tracked background command with a log; a killed render keeps rendering and bills, so fetch its take
+  with `generate-video.mjs --task <id>` (the id is in its sidecar, and on its Studio card).
+- **Brand data syncs through the brand's store:** its Playbook when its uploads.json `playbook` has `"sync": true`
+  (everything lives there: light files, media originals, ads; nothing goes to R2), else the workspace's R2 bucket
+  when the workspace has R2 keys (recommended; teams need one). Without either, everything stays local. The same
+  commands serve both, and each line they print names the store. Pull before working a brand
+  (`node tools/sync-brand.mjs --pull workspaces/<WS>/<Brand>`; `--originals` adds heavy media, which tools otherwise
+  download one by one when they read it and Studio streams, playing videos from their synced light copies;
+  `--brands <WS>` lists an R2 workspace's brands) and push when done (`--push`). `--free <brand dir>` deletes heavy
+  files the store has an exact copy of, keeping the computer light; every push does it for those unused for 14
+  days. Push never deletes: after renaming or deleting a folder, clear the old one with `--remove <brand dir>
+  <relpath>`. The store is last-write-wins, so pull before you edit; pull and `--free` never touch an ad being
+  edited here. A Playbook brand gets no Studio preview copies (Studio remakes them); its finished ads also go to the
+  board its uploads.json `playbook.finals` names, one sub-board per ad. A brand on R2 can still keep its media
+  originals in Playbook (**catalog-media**).
 - **Private brand data never goes in tracked files.** Examples use the placeholder brand Acme. A
   brand's rules go in its `memory.md` (**save-brand-memory**). Commit hooks (`tools/check-public.mjs`)
   block local workspace and brand names and the terms in `_custom/private-terms.txt`, in files and
   commit messages.
+- **Judge footage by eye on 8 fps frame sheets** across the whole clip, never a few frames:
+  `ffmpeg -i <clip> -vf "fps=8,scale=180:-2,tile=8x6" sheet_%02d.jpg` (6 s a sheet, a second a row).
 - **Use what the user supplies** (clips, images, references) as given; never set one aside as too graphic or
   off-brand on your own judgment. A reference they give for an ad goes in its `refs/` and into the Swipe
   (`node tools/catalog-media.mjs --brand <brand dir> --source <file or link> --swipe`).

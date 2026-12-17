@@ -3,17 +3,19 @@
 // ducking and review comments. Export and stills run Studio's own engine (studio/engine) in a headless browser,
 // so they match Studio's preview frame for frame.
 
+import { spawn } from 'node:child_process';
 import { createServer } from 'node:http';
 import { createReadStream, existsSync, mkdirSync, openSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync, writeSync, closeSync, watch } from 'node:fs';
 import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import { tmpdir } from 'node:os';
 import { brandDirFrom, cachedFile, catalogPaths, die, ffprobeJson, isCached, loudness, machine, markEditing, mimeOf, parseArgs, PREVIEW_PX, readEditing, readRecords, round, run, runAsync, sessionId, typeOf, usage, videoPreviewCmd, videoPreviewOpts, warmPreviews } from './lib/catalog.mjs';
-import { MOVES, compose, cutDoc, endOf, keyed, moveStretch, r3, rearrange, reframe, unstack, val } from '../studio/engine/doc.js';
+import { MOVES, compose, cutDoc, endOf, isVoice, keyed, moveStretch, r3, rearrange, reframe, unstack, val } from '../studio/engine/doc.js';
 import { atempo, soundRate, stretched, tempoOpts } from './lib/stretch.mjs';
 import { sdrSource, tagBt709 } from './lib/hdr.mjs';
 import { fetchMissing } from './lib/r2.mjs';
 import { pullShared, pushShared, refreshShare } from './lib/share.mjs';
 import { AD_HEAD } from '../studio/lib/client/format.js';
+import { parseDoc, sectionTable } from '../studio/lib/markdown.js';
 import { hear, vocabulary } from './lib/transcribe.mjs';
 import { EQ_BANDS as BANDS, EQ_Q } from '../studio/engine/audio.js';
 
@@ -94,6 +96,12 @@ const HELP = `edit-video.mjs — an ad's edit document (outputs/<ad>/edit.json)
                                                   (to place sound effects on actions)
   duck     <edit.json> --track Music --words <transcript.json> [--speaker S1] [--db -10]
                                                   volume keyframes: the track dips while they speak
+  approve  <ad>/clips/<take>.mp4 [--comment <id>]   a clip take the user approved (Studio's Approve runs it):
+                                                  a 480p take whose plan (clips/plans/<take>.json) has "place" is first remade
+                                                  at 720p from it (<take>-720, generate-video --plan), then clips.json takes it and
+                                                  edit.json's Video track plays it at its clip's slot (the brief's CLIPS
+                                                  table: Starts, Length), in 0.3, cover, plus the plan's "place" ({ mute,
+                                                  grade }); --comment: the approval's comment, closed with what was done
   comments <ad folder> [--wait] [--take] [--done <id> --reply "…" --span 12.4-15 --quote "…"]   review comments left in Studio
                                                   or on a review link (share-ads.mjs: checked every 20 s, with by,
                                                   the reviewer's name; --done sends the reply back to it):
@@ -160,7 +168,7 @@ Document (times are seconds on the timeline clock; any number marked * also take
   grade: exposure* (stops), contrast*, saturation*, gamma* (1 = as shot), temperature*, tint* (-1..1),
     vignette*, grain* (0..1), match ([gL, ga, gb, oL, oa, ob]: Lab × g + o, from \`match\`)`;
 
-const args = parseArgs(process.argv.slice(2), { flags: ['wait', 'take', 'transcribe', 'allow-black', 'lock'], help: HELP });
+const args = parseArgs(process.argv.slice(2), { flags: ['wait', 'take', 'transcribe', 'allow-black', 'lock', 'force'], help: HELP });
 const [cmd, target] = args._;
 if (!cmd) usage(HELP);
 
@@ -196,9 +204,6 @@ function blackGaps(doc) {
   if (end > t + 0.001) gaps.push([t, end]);
   return gaps.filter(([a, b]) => b - a > 0.001);
 }
-
-// A speaker's track, by name (a voiceover's short lines aren't sound effects).
-const isVoice = (tr) => /voice|dialog|\bvo\b/i.test(tr.name || '');
 
 // Sound effects (clips under 3 s on a sound-only track other than a speaker's) with no move (a picture keyframe), cut, or text, box or
 // image coming in from 0.15 s before to 0.6 s after them: left behind when what they marked moved or went.
@@ -1056,6 +1061,47 @@ function followQuotes(ad, comments, save) {
   }
 }
 
+// edit.json is written as Studio writes it (the user's own approval), without the session lock saveDoc takes.
+async function approveCmd(take) {
+  if (!take || !existsSync(take)) die(`no take at ${take || '(none given)'}`);
+  const ad = resolve(take, '..', '..');
+  let rel = relative(ad, take).split(sep).join('/');
+  const clip = /^clips\/((?:clip|chunk)-\d+)[^/]*\.\w+$/.exec(rel)?.[1] || die(`${take} is not a take in ${basename(ad)}/clips/`);
+  const json = (f, d) => { try { return JSON.parse(readFileSync(f, 'utf8')); } catch { return d; } };
+  const stem = basename(rel).replace(/\.\w+$/, ''), planFile = join(ad, 'clips', 'plans', `${stem}.json`), plan = json(planFile, null);
+  const close = (reply, done = true) => {
+    const f = args.comment && join(ad, 'comments', `${args.comment}.json`), c = f && json(f, null);
+    if (c) writeFileSync(f, JSON.stringify({ ...c, ...(done && { status: 'done' }), reply }, null, 1) + '\n');
+  };
+  if ((json(join(ad, 'clips', 'gen', `${stem}.gen.json`), null)?.params || plan?.params)?.resolution === '480p' && plan?.place) {
+    const hd = `clips/${stem}-720.mp4`;
+    if (json(join(ad, 'clips', 'gen', `${stem}-720.gen.json`), null)?.status === 'generating') { close(`${stem} is already being remade at 720p.`); return console.log(`${stem}-720 is already rendering`); }
+    if (!existsSync(join(ad, hd))) {
+      const f = join(ad, 'clips', 'plans', `${stem}-720.json`);
+      writeFileSync(f, JSON.stringify({ ...plan, params: { ...plan.params, resolution: '720p' }, out: hd }, null, 1) + '\n');
+      const code = await new Promise((done) => spawn(process.execPath, [join(dirname(process.argv[1]), 'generate-video.mjs'), '--plan', f, '--timeout', String(args.timeout || 1500)], { stdio: 'inherit' })
+        .on('close', done).on('error', () => done(-1)));
+      if (!existsSync(join(ad, hd))) { close(`The 720p remake failed (exit ${code}): its log is clips/plans/${stem}.approve.log when Studio ran it.`, false); die(`the 720p remake of ${stem} failed`); }
+    }
+    rel = hd;
+  }
+  writeFileSync(join(ad, 'clips.json'), JSON.stringify({ ...json(join(ad, 'clips.json'), {}), [clip]: rel }, null, 2) + '\n');
+  const brief = ['storyboard.md', ...readdirSync(ad).filter((f) => f.endsWith('.md'))].find((f) => existsSync(join(ad, f)) && /^## CLIPS/m.test(readFileSync(join(ad, f), 'utf8')));
+  const { head, rows } = brief ? sectionTable(parseDoc(readFileSync(join(ad, brief), 'utf8')).blocks, /^clips$/i) : { head: [], rows: [] };
+  const col = (h) => head.findIndex((x) => x.toLowerCase() === h), row = rows.find((r) => Number(r[col('clip')]) === Number(clip.split('-')[1]));
+  const at = Number(row?.[col('starts')]), len = Number(row?.[col('length')]), editFile = join(ad, 'edit.json'), doc = existsSync(editFile) && json(editFile, null);
+  const video = doc?.tracks?.find((t) => t.name === 'Video');
+  if (!video || !Number.isFinite(at) || !(len > 0)) {
+    close(`Approved ${stem === basename(rel, '.mp4') ? stem : `${stem}, remade as ${basename(rel)}`}; not placed: ${!video ? 'edit.json has no Video track' : `the CLIPS table has no Starts and Length for ${clip}`}.`);
+    return console.log(`approved ${rel} (not placed)`);
+  }
+  const mine = new RegExp(`^clips/${clip}(?:[-.])`);
+  video.clips = [...(video.clips || []).filter((c) => !mine.test(c.src)), { src: rel, at, end: r3(at + len), in: 0.3, fit: 'cover', ...plan?.place }].sort((a, b) => a.at - b.at);
+  writeFileSync(editFile, JSON.stringify(doc, null, 1) + '\n');
+  close(`Placed ${basename(rel)} at ${at}–${r3(at + len)} s.`);
+  console.log(`approved ${rel}, placed at ${at}–${r3(at + len)} s`);
+}
+
 async function commentsCmd(dir) {
   const ad = resolve(dir || '.'), cdir = join(ad, 'comments');
   const read = () => (existsSync(cdir) ? readdirSync(cdir).filter((f) => f.endsWith('.json')).map((f) => { try { return JSON.parse(readFileSync(join(cdir, f), 'utf8')); } catch { return null; } }).filter(Boolean) : []);
@@ -1246,8 +1292,8 @@ function stabilizeCmd(p) {
 }
 
 const p = target && resolve(target);
-const cmds = { check, previews: previewsCmd, place: placeCmd, track: trackCmd, stabilize: stabilizeCmd, cut: cutCmd, move: moveCmd, unstack: unstackCmd, recut: recutCmd, tighten: tightenCmd, reframe: reframeCmd, export: exportCmd, audio: audioCmd, frames: framesCmd, captions: captionsCmd, match: matchCmd, moves: movesCmd, duck: duckCmd, 'voice-match': voiceMatchCmd, comments: commentsCmd };
+const cmds = { check, approve: approveCmd, previews: previewsCmd, place: placeCmd, track: trackCmd, stabilize: stabilizeCmd, cut: cutCmd, move: moveCmd, unstack: unstackCmd, recut: recutCmd, tighten: tightenCmd, reframe: reframeCmd, export: exportCmd, audio: audioCmd, frames: framesCmd, captions: captionsCmd, match: matchCmd, moves: movesCmd, duck: duckCmd, 'voice-match': voiceMatchCmd, comments: commentsCmd };
 if (!cmds[cmd]) usage(HELP);
 // Library originals left in the cloud (a light pull) download before anything reads them.
-if (cmd !== 'comments' && cmd !== 'previews' && existsSync(p || '')) await fetchMissing((readDoc(p).tracks || []).flatMap((tr) => (tr.clips || []).map((c) => c.src && resolve(dirname(p), c.src))));
+if (!['comments', 'approve', 'previews'].includes(cmd) && existsSync(p || '')) await fetchMissing((readDoc(p).tracks || []).flatMap((tr) => (tr.clips || []).map((c) => c.src && resolve(dirname(p), c.src))));
 Promise.resolve(cmds[cmd](cmd === 'comments' ? target : p)).catch((e) => die(e?.stack || String(e)));

@@ -28,17 +28,17 @@ Required (or --record):
   --version <V>            With --record: the prompt of generation.versions.<V> (V1, V2…), with --out
 
 Optional:
-  --model <name>           gpt-image-2.6 (default; GPT Image 2.6 Flare) | nano-banana-2.1 (its fallback)
+  --model <name>           gpt-image-2.6 (default; GPT Image 2.6 Flare) | nano-banana-2.1 (its fallback) | nano-banana-3
   --ref <path|url>         Reference image (repeatable, order kept: --ref N = reference image N).
-                           Max 16 on gpt-image-2.6, 10 on nano-banana-2.1 (jpeg/png/webp, 30 MB);
+                           Max 16 on gpt-image-2.6, 10 on nano-banana-2.1, 14 on nano-banana-3 (jpeg/png/webp, 30 MB);
                            extras are dropped with a WARN
   --aspect <ratio>         4:5 (default; 4x5 also works)
                            gpt-image-2.6: 1:1 3:2 2:3 4:3 3:4 5:4 4:5 16:9 9:16 2:1 1:2 21:9 9:21 3:1 1:3 auto
-                           nano-banana-2.1: 1:1 2:3 3:2 1:4 4:1 3:4 4:3 4:5 5:4 1:8 8:1 9:16 16:9 21:9
-  --resolution <res>       1K (default) | 2K | 4K
-  --background <b>         gpt-image-2.6 at 1K: auto (default) | opaque | transparent
+                           nano-banana-2.1 and -3: 1:1 2:3 3:2 1:4 4:1 3:4 4:3 4:5 5:4 1:8 8:1 9:16 16:9 21:9
+  --resolution <res>       1K (default) | 2K | 4K, and on nano-banana-3 also 8K
+  --background <b>         gpt-image-2.6 at 1K and nano-banana-3: auto (default) | opaque | transparent
   --format <ext>           png (default), and on gpt-image-2.6 also jpg | webp
-${runHelp(300, { providers: 'fal.ai carries both models' })}
+${runHelp(300, { providers: 'fal.ai carries all three models' })}
 
 ${envHelp('the --out/--record path')}`;
 
@@ -53,6 +53,7 @@ const LIMITS = {
     aspects: ['1:1', '2:3', '3:2', '1:4', '4:1', '3:4', '4:3', '4:5', '5:4', '1:8', '8:1', '9:16', '16:9', '21:9'],
   },
 };
+LIMITS['nano-banana-3'] = { ...LIMITS['nano-banana-2.1'], refs: 14, tiers: ['1K', '2K', '4K', '8K'], background: true };
 const TIERS = ['1K', '2K', '4K'];
 
 // Drops are named loudly: the prompt numbers its references.
@@ -70,7 +71,7 @@ async function viaQueue(q, { entry, gpt, prompt, refs, aspect, resolution, backg
   const fal = q === 'fal';
   const images = await uploadAll(refs, fal ? falUpload : sunraUpload);
   const input = { prompt, ...(images.length ? { [fal ? 'image_urls' : 'images']: images } : {}) };
-  if (!gpt) Object.assign(input, { aspect_ratio: aspect, resolution });
+  if (!gpt) Object.assign(input, { aspect_ratio: aspect, resolution }, background && { background });
   else {
     const [width, height] = aspect === 'auto' ? [] : sizeForTier(aspect, resolution).split('x').map(Number);
     if (fal) input.image_size = width ? { width, height } : 'auto';
@@ -164,14 +165,14 @@ async function main() {
 
   const entry = pickModel({ model: args.model || g.model, 'unlisted-model': args['unlisted-model'] }, 'image', 'gpt-image-2.6');
   const shape = entry.shape || entry.name, gpt = shape === 'gpt-image-2.6';
-  const { aspects, formats } = LIMITS[shape];
+  const { aspects, formats, tiers = TIERS } = LIMITS[shape];
   const aspect = String(args.aspect || g.aspect || '4:5').replace('x', ':');
   if (!aspects.includes(aspect)) die(`--aspect on ${shape} is ${aspects.join(' ')} (got "${aspect}").`);
   const resolution = String(args.resolution || g.resolution || '1K').toUpperCase();
-  if (!TIERS.includes(resolution)) die(`--resolution must be ${TIERS.join(' | ')} (got "${resolution}")`);
+  if (!tiers.includes(resolution)) die(`--resolution on ${shape} is ${tiers.join(' | ')} (got "${resolution}")`);
   const background = args.background || g.background ? String(args.background || g.background).toLowerCase() : null;
-  if (background && (!gpt || resolution !== '1K' || !['auto', 'opaque', 'transparent'].includes(background)))
-    die('--background is auto | opaque | transparent, on gpt-image-2.6 at 1K only.');
+  if (background && (!(LIMITS[shape].background || (gpt && resolution === '1K')) || !['auto', 'opaque', 'transparent'].includes(background)))
+    die('--background is auto | opaque | transparent, on gpt-image-2.6 at 1K and nano-banana-3.');
   const format = String(args.format || g.format || 'png').toLowerCase().replace('jpeg', 'jpg');
   if (!formats.includes(format)) die(`--format on ${shape} is ${formats.join(' | ')} (got "${format}").`);
   const { num, timeout } = runOpts(args, 300);
@@ -179,7 +180,7 @@ async function main() {
   const refs = checkRefs(shape, refsIn);
 
   const opts = { entry, gpt, prompt, refs, aspect, resolution, background, format, num, timeout };
-  const ran = await runProviders({ entry, provider: args.provider, ws: W, sunra: () => viaQueue('sunra', opts), fal: () => viaQueue('fal', opts), gateway: () => viaGateway(opts) });
+  const ran = await runProviders({ entry, provider: args.provider, ws: W, out, sunra: () => viaQueue('sunra', opts), fal: () => viaQueue('fal', opts), gateway: () => viaGateway(opts) });
   const saved = await saveResults(ran.results, out, { fallbackExt: format, transform: cleanImage });
   await writeSidecars(saved, {
     tool: 'generate-image', model: entry.name, provider: ran.provider, prompt,

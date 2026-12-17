@@ -131,7 +131,7 @@ async function main() {
     console.error(`${q.padEnd(9)} ${op}  voices=${speakers.map(voiceOf).join(',')}  turns=${turns.length}`);
     return Promise.all((await times(num, () => queueJob(q, entry, op, body[q], timeout))).map((o) => fetchAudio(o.audio.url)));
   };
-  const { results, provider } = await runProviders({ entry, provider: args.provider, ws: W, sunra: run('sunra'), fal: run('fal') });
+  const { results, provider } = await runProviders({ entry, provider: args.provider, ws: W, out: args.out, sunra: run('sunra'), fal: run('fal') });
   const saved = await saveResults(results, args.out, { fallbackExt: format });
   await writeSidecars(saved, {
     tool: 'generate-voice', model: entry.name, provider, prompt: scriptText.trim(),

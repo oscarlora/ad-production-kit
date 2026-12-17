@@ -4,10 +4,10 @@ import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { basename, isAbsolute, join, relative, resolve } from 'node:path';
 import { mediaType } from '../client/api.js';
 import { adRest } from '../client/format.js';
-import { blockKind, inSections, isSeparator, parseDoc, tableCells } from '../markdown.js';
+import { blockKind, inSections, isSeparator, parseDoc, sectionTable, tableCells } from '../markdown.js';
 import { adFolders } from './ads.js';
-import { readJson } from './brands.js';
-import { adDir, docComments, editInfo } from './edit.js';
+import { cloudFiles, readJson } from './brands.js';
+import { adDir, docComments, editInfo, SHEET_TAKE } from './edit.js';
 import { repoRoot } from './root.js';
 
 const typeOf = (rel) => mediaType(rel) || /\.(md|txt|pdf)$/i.exec(rel)?.[1].toLowerCase() || 'other';
@@ -27,7 +27,7 @@ function parseFolder(folder) {
   return { folder, id: parseInt(folder, 10), concept, format };
 }
 
-// Every file under the ad folder (dot-entries skipped), as { rel, p, v, type }.
+// Every file under the ad folder (dot-entries skipped), here or freed to the bucket (cloudFiles; v 0), as { rel, p, v, type }.
 function inventory(brandDirAbs, folder) {
   const base = join(brandDirAbs, 'outputs', folder);
   const out = [];
@@ -44,6 +44,16 @@ function inventory(brandDirAbs, folder) {
     }
   };
   walk(base, '', 0);
+  const have = new Set(out.map((f) => f.rel)), top = `outputs/${folder}`;
+  for (const [d, names] of cloudFiles(brandDirAbs)) {
+    if (d !== top && !d.startsWith(`${top}/`)) continue;
+    const sub = d.slice(top.length + 1);
+    if (sub.split('/').length > 3 || sub.split('/').some((x) => x.startsWith('.'))) continue;
+    for (const n of names) {
+      const r = sub ? `${sub}/${n}` : n;
+      if (!n.startsWith('.') && !have.has(r)) out.push({ rel: r, p: `${top}/${r}`, v: 0, type: typeOf(r) });
+    }
+  }
   return out.sort((a, b) => a.rel.localeCompare(b.rel, undefined, { numeric: true }));
 }
 
@@ -53,13 +63,27 @@ const readText = (brandDirAbs, p) => { try { return readFileSync(join(brandDirAb
 
 // Strip a file entry to what the client renders; a same-stem .txt beside an image is its prompt, and with brandDirAbs an
 // image or video also gets its sidecar (readGen; the viewer's side panel).
+// A plan is made when a take beside its out was made from it (same prompt and refs), so one edited for a re-take shows again.
+const sigOf = (g) => JSON.stringify([String(g?.prompt || '').trim(), (g?.refs || []).map((r) => r.path).sort()]);
+const sigs = new Map(); // a sidecar's p@v → its sigOf
+function made(brandDirAbs, all, out, g) {
+  const dir = sideRel(out).replace(/[^/]+$/, ''), want = sigOf(g);
+  return all.some((s) => {
+    if (!s.rel.startsWith(dir) || !s.rel.endsWith('.gen.json')) return false;
+    const k = `${s.p}@${s.v}`;
+    if (!sigs.has(k)) sigs.set(k, sigOf(readJson(join(brandDirAbs, s.p), null)));
+    return sigs.get(k) === want;
+  });
+}
+
 function present(files, all, brandDirAbs) {
   const byRel = new Map(all.map((f) => [f.rel, f]));
   const prompts = new Set();
   const list = files.map((f) => {
     if (PLAN.test(f.rel)) {
       const g = readJson(join(brandDirAbs, f.p), null);
-      return byRel.has(String(g?.out || '')) ? null : { name: f.rel, p: f.p, v: f.v, type: 'plan', gen: genOf(brandDirAbs, g) };
+      const out = String(g?.out || ''), run = out && runOf(brandDirAbs, f.p.slice(0, -f.rel.length) + out);
+      return byRel.has(out) && (!byRel.has(sideRel(out)) || made(brandDirAbs, all, out, g)) ? null : { name: f.rel, p: f.p, v: f.v, type: 'plan', gen: genOf(brandDirAbs, g), ...(run && { run }) };
     }
     const txt = f.type === 'image' && byRel.get(f.rel.replace(/\.[^.]+$/, '.txt'));
     if (txt) prompts.add(txt.rel);
@@ -112,10 +136,20 @@ function parseStoryboard(md) {
 
 // A generated file's sidecar (model, provider, params, prompt, refs), or null: gen/<stem>.gen.json in its folder, else
 // an older one beside it (sidecarOf in tools/lib/providers.mjs).
+const sideRel = (rel) => { const stem = rel.replace(/\.[^./]+$/, ''), cut = stem.lastIndexOf('/') + 1; return `${stem.slice(0, cut)}gen/${stem.slice(cut)}.gen.json`; };
 function readGen(brandDirAbs, byRel, f) {
-  const stem = f.rel.replace(/\.[^./]+$/, ''), cut = stem.lastIndexOf('/') + 1;
-  const side = byRel.get(`${stem.slice(0, cut)}gen/${stem.slice(cut)}.gen.json`) || byRel.get(`${stem}.gen.json`);
+  const side = byRel.get(sideRel(f.rel)) || byRel.get(f.rel.replace(/\.[^./]+$/, '.gen.json'));
   return side ? genOf(brandDirAbs, readJson(join(brandDirAbs, side.p), null)) : null;
+}
+
+// A file's render under way, or failed, from the marker its tool keeps at its sidecar while it runs (markGenerating
+// in tools/lib/providers.mjs); a marker whose process is gone was stopped.
+const alive = (pid) => { try { return process.kill(pid, 0); } catch (e) { return e.code === 'EPERM'; } };
+function runOf(brandDirAbs, p) { // p: the out file, brand-relative
+  const m = readJson(join(brandDirAbs, sideRel(p)), null);
+  if (m?.status === 'generating') return alive(m.pid) ? { state: 'generating', at: m.at }
+    : { state: 'failed', error: `The render stopped before it finished.${m.task ? ` Its take may still land: generate-video --task ${m.task} fetches it.` : ''}` };
+  return m?.status === 'failed' ? { state: 'failed', error: m.error || 'The render failed.' } : null;
 }
 
 // A sidecar, or a generation plan in the same shape, as the client shows it.
@@ -124,9 +158,10 @@ function genOf(brandDirAbs, g) {
   const refs = (Array.isArray(g.refs) ? g.refs : []).map(({ role = 'ref', path = '' }) => {
     const p = String(path), name = p.split('?')[0].split('/').pop();
     if (/^https?:\/\//i.test(p)) return { role, name, url: p, type: typeOf(name) };
-    try { return { role, name, p, v: Math.round(statSync(join(brandDirAbs, p)).mtimeMs), type: typeOf(p) }; } catch { return { role, name }; }
+    try { return { role, name, p, v: Math.round(statSync(join(brandDirAbs, p)).mtimeMs), type: typeOf(p) }; }
+    catch { const run = runOf(brandDirAbs, p); return run ? { role, name, rel: p, type: typeOf(p), run } : { role, name }; } // one being made: its run
   });
-  return { model: g.model, provider: g.provider, at: g.at, params: g.params || {}, refs, prompt: g.prompt || '' };
+  return { model: g.model, provider: g.provider, ...(typeof g.cost === 'number' && { cost: g.cost }), at: g.at, params: g.params || {}, refs, prompt: g.prompt || '' };
 }
 
 // A voiceover ad's Voice step, one card per script sent to generate-voice (voice/<name>.txt): its speakers as
@@ -163,15 +198,17 @@ function shotsWithMedia(brandDirAbs, folder, sb, files) {
   const byRel = new Map(files.map((f) => [f.rel, f]));
   const own = `outputs/${folder}/`;
   const frames = new Map(), drafts = new Map(), clips = new Map();
+  const picks = readJson(join(brandDirAbs, 'outputs', folder, 'clips.json'), {}) || {}; // the take picked per clip (pickClip)
   for (const f of files) {
     let m;
     if ((m = FRAME.exec(f.rel)) || (m = FRAME_4X5.exec(f.rel))) {
       (FRAME.test(f.rel) ? frames : drafts).set(+m[1], { p: f.p, v: f.v, gen: readGen(brandDirAbs, byRel, f) });
-    } else if ((m = /^clips\/(?:clip|chunk)-0*(\d+)(?:-(.+))?\.(mp4|mov|m4v|webm)$/i.exec(f.rel))) {
+    } else if ((m = /^clips\/((?:clip|chunk)-0*(\d+))(?:-(.+))?\.(mp4|mov|m4v|webm)$/i.exec(f.rel))) {
       const gen = readGen(brandDirAbs, byRel, f);
       const sent = (gen?.refs || []).map((r) => r.p?.startsWith(own) && FRAME.exec(r.p.slice(own.length))).filter(Boolean);
-      const shots = sent.length ? [...new Set(sent.map((x) => +x[1]))] : [+m[1]];
-      for (const n of shots) clips.set(n, [...(clips.get(n) || []), { model: m[2] || 'orig', p: f.p, v: f.v, gen, shots }]);
+      const shots = sent.length ? [...new Set(sent.map((x) => +x[1]))] : [+m[2]];
+      const take = { model: m[3] || 'orig', name: f.rel, p: f.p, v: f.v, gen, shots, ...(picks[m[1]] === f.rel && { picked: true }) };
+      for (const n of shots) clips.set(n, [...(clips.get(n) || []), take]);
     }
   }
   return sb.rows.map((r) => {
@@ -209,10 +246,10 @@ function footageView(brandDirAbs, brief, files) {
     if (!on || blockKind(blocks[i].src) !== 'table') return;
     const [head, ...rows] = blocks[i].src.split('\n').map(tableCells);
     const col = (re) => head.findIndex((h) => re.test(h));
-    const s = col(/^scene$/i), l = col(/^lines?$/i), a = col(/^action$/i);
+    const s = col(/^scene$/i), l = col(/^(lines?|what we hear)$/i), a = col(/^(action|direction|what we see)$/i);
     if (s < 0) return;
     // A scene is optional when its row says so anywhere ("(Optional)", "Only if you have them" in its notes).
-    for (const r of rows) if (!isSeparator(r) && r[s]) scenes.push({ scene: r[s].replace(/\*\*/g, '').trim(), line: r[l] || '', action: r[a] || '', optional: /\boptional\b|\bonly if\b/i.test(r.join(' ')) });
+    for (const r of rows) if (!isSeparator(r) && r[s]) scenes.push({ scene: r[s].replace(/\*\*/g, '').trim(), line: r[l] === '-' ? '' : r[l] || '', action: r[a] || '', optional: /\boptional\b|\bonly if\b/i.test(r.join(' ')) });
   });
   const known = new Set(scenes.map((x) => sceneKey(x.scene)));
   for (const k of Object.keys(doc.clips || {})) if (!known.has(sceneKey(k))) scenes.push({ scene: k, line: '', action: '', extra: true });
@@ -282,37 +319,71 @@ function promptPanel(g, brandDirAbs) {
 
 // A song ad's Storyboard (make-ai-song): a card per line of the brief's STORYBOARD table with its takes, newest first:
 // those made for the line (clips/clip-NN-sLL[-x].*, LL its #), its clip's whole takes (clips/clip-NN[-x].*) and the file
-// the edit plays at the line's middle (used); its newest plan (clips/plans/<same name>.json) not made yet; and its stills,
+// the edit plays at the line's middle (used), the one picked for its clip (pick); its newest plan (clips/plans/<same name>.json) not made yet; and its stills,
 // the images such plans made (their out).
 const CLIP_FILE = /^clips\/(plans\/)?clip-0*(\d+)(?:-s0*(\d+))?(?:-[^/.]+)?\.(json|mp4|mov|m4v|webm)$/i;
-function lineCards(brandDirAbs, files) {
-  const brief = files.filter(ROOT_MD).pop();
-  const md = brief ? readText(brandDirAbs, brief.p) : '';
-  const [head = [], ...body] = (md.split(/^#+\s*storyboard\s*$/im)[1] || '').split(/^#/m)[0].split(/\r?\n/)
-    .filter((l) => /^\s*\|/.test(l)).map(tableCells).filter((c) => !isSeparator(c));
+// byClip (make-narrated-drama): one card per clip, its lines together (ns, shots), its start and length (from, secs) the
+// CLIPS table's Starts and Length, else the span of its lines' times. section: the table's section (a voiceover ad's
+// script, whose rows have no Clip column: each line is its own clip, numbered by its #).
+function lineCards(brandDirAbs, files, blocks, { byClip, section = /^storyboard$/i } = {}) {
+  const { head, rows: body } = sectionTable(blocks, section);
   const col = (h) => head.findIndex((x) => x.toLowerCase() === h);
-  const [clip, n, time, line, feeling, setting, who, see] = ['clip', '#', 'time', 'line', 'feeling', 'setting', 'who', 'what we see'].map(col);
+  const [clipCol, n, time, line, feeling, setting, who, see] = ['clip', '#', 'time', 'line', 'feeling', 'setting', 'who', 'what we see'].map(col);
+  const clip = clipCol < 0 ? n : clipCol;
   const edit = files.find((f) => f.rel === 'edit.json'), video = edit && readJson(join(brandDirAbs, edit.p), null)?.tracks?.find((t) => t.name === 'Video')?.clips || [];
   const byRel = new Map(files.map((f) => [f.rel, f]));
-  const cards = body.filter((r) => Number(r[clip])).map((r) => {
-    const [from, to] = String(r[time] || '').split(/[–-]/).map(Number), mid = (from + to) / 2;
-    return { n: r[n] || '', clip: Number(r[clip]), plan: null, takes: [], stills: [], used: video.find((c) => c.at <= mid && c.end > mid)?.src || null,
-      shot: { n: r[n] || '', time: r[time] || '', line: r[line] || '', feeling: r[feeling] || '', setting: r[setting] || '', who: r[who] || '', see: r[see] || '' } };
-  });
+  const ad = files[0] ? files[0].p.slice(0, -files[0].rel.length) : ''; // the ad's folder, brand-relative
+  const picks = Object.entries(readJson(join(brandDirAbs, ad, 'clips.json'), {}) || {}); // clips.json: the take picked per clip (pickClip)
+  const cards = [];
+  for (const r of body.filter((r) => Number(r[clip]))) {
+    const [from, to] = String(r[time] || '').split(/[–-]/).map((t) => t.split(':').reduce((a, x) => a * 60 + Number(x), 0)), mid = (from + to) / 2; // s or m:ss
+    const used = video.find((c) => c.at <= mid && c.end > mid)?.src || null;
+    const shot = { n: r[n] || '', time: r[time] || '', line: r[line] || '', feeling: r[feeling] || '', setting: r[setting] || '', who: r[who] || '', see: r[see] || '' };
+    const same = byClip && cards.find((c) => c.clip === Number(r[clip]));
+    if (same) { same.ns.push(shot.n); same.shots.push(shot); same.to = to; same.used ||= used; continue; }
+    const pick = picks.find(([k]) => +k.replace(/^clip-/, '') === Number(r[clip]))?.[1] || null;
+    cards.push({ ns: [shot.n], clip: Number(r[clip]), from, to, pick, plan: null, takes: [], stills: [], used, shots: [shot] });
+  }
   if (!cards.length) return null;
+  const clipsTable = byClip ? sectionTable(blocks, /^clips$/i) : { head: [], rows: [] };
+  const [cc, cs, cl] = ['clip', 'starts', 'length'].map((h) => clipsTable.head.findIndex((x) => x.toLowerCase() === h));
+  for (const r of clipsTable.rows) {
+    const c = cards.find((c) => c.clip === Number(r[cc])), from = Number(r[cs]), len = Number(r[cl]);
+    if (c && r[cs] && r[cl] && Number.isFinite(from) && Number.isFinite(len)) Object.assign(c, { from, to: from + len });
+  }
   for (const f of files) {
     const m = CLIP_FILE.exec(f.rel);
     if (!m || !!m[1] !== (m[4] === 'json')) continue;
     const [shown] = present([f], files, brandDirAbs); // a plan whose clip exists drops out, but an image it made is a still
     const out = !shown && byRel.get(String(readJson(join(brandDirAbs, f.p), null)?.out || '')), still = out?.type === 'image' && present([out], files, brandDirAbs)[0];
-    for (const c of cards) if (c.clip === +m[2] && (!m[3] || m[3] === c.n)) {
+    for (const c of cards) if (c.clip === +m[2] && (!m[3] || c.ns.includes(m[3]))) {
       if (still) c.stills.push(still);
       else if (shown) m[1] ? (c.plan = !c.plan || shown.v > c.plan.v ? shown : c.plan) : c.takes.push(shown);
+      if (shown?.run?.state === 'generating') c.working = true; // any of its plans rendering (a 720p remake too): the video card's
     }
   }
-  for (const c of cards) if (c.used && byRel.has(c.used) && !c.takes.some((t) => t.name === c.used)) c.takes.push(...present([byRel.get(c.used)], files, brandDirAbs));
+  // A file the edit plays from outside the ad's folder (the brand's media library: ../../inputs/media/…) shows too.
+  const lib = (u) => {
+    const p = join(ad, u).split('\\').join('/');
+    if (!u.startsWith('../') || p.startsWith('..')) return null;
+    try { return { rel: u, p, v: Math.round(statSync(join(brandDirAbs, p)).mtimeMs), type: mediaType(p) }; } catch { return null; }
+  };
+  for (const c of cards) for (const u of [c.used, c.pick]) {
+    const f = u && !c.takes.some((t) => t.name === u) && (byRel.get(u) || lib(u));
+    if (f) c.takes.push(...present([f], files, brandDirAbs));
+  }
+  // An image generated for a card's plan or takes (a reference in the ad's folder with a sidecar, not a sheet) is one of its
+  // stills too, on the first card that uses it, shown with its run while it is being made.
+  const owned = new Set(cards.flatMap((c) => c.stills.map((x) => x.name)));
+  for (const c of cards) for (const r of [c.plan, ...c.takes].flatMap((t) => t?.gen?.refs || [])) {
+    const at = r.p || r.rel || '', rel = at.startsWith(ad) && at.slice(ad.length);
+    if (!rel || r.type !== 'image' || rel.startsWith('sheets/') || owned.has(rel)) continue;
+    owned.add(rel);
+    if (r.run) c.stills.push({ name: rel, v: Date.now(), type: 'image', run: r.run });
+    else { const [still] = byRel.has(rel) ? present([byRel.get(rel)], files, brandDirAbs) : []; if (still?.gen) c.stills.push(still); }
+  }
   const newest = (l) => l.sort((a, b) => b.v - a.v);
-  return { lineCards: cards.map((c) => ({ ...c, takes: newest(c.takes), stills: newest(c.stills) })) };
+  return { lineCards: cards.map((c) => ({ ...c, secs: c.to > c.from ? +(c.to - c.from).toFixed(1) : null, takes: newest(c.takes), stills: newest(c.stills) })) };
 }
 
 const FAMILIES = {
@@ -327,14 +398,15 @@ const FAMILIES = {
     CONCEPT,
     { key: 'lyrics', label: 'Lyrics', section: /^lyrics/i, pick: /^\|/ },
     { key: 'song', label: 'Song', files: under('music', 'audio') },
-    { key: 'look', label: 'Look', files: under('sheets', 'image') },
-    { key: 'storyboard', label: 'Storyboard', panel: (rec, dir, files) => lineCards(dir, files) },
+    { key: 'sheets', label: 'Sheets' }, // sheetsStep, filled in adWorkflow
+    { key: 'storyboard', label: 'Storyboard', panel: (rec, dir, files, blocks) => lineCards(dir, files, blocks) },
     { key: 'edit', label: 'Edit', files: EXPORTED },
   ],
   voice: [ // Voiceovered Mashup and audio-story ads (generate-voice): the script's Line, then its What we see as the storyboard
     { key: 'script', label: 'Script', ...SCRIPT_TABLE, cols: /^(#|line)$/i, whole: true },
     { key: 'voice', label: 'Voice', files: under('voice', 'audio') },
-    { key: 'storyboard', label: 'Storyboard', script: true, ...SCRIPT_TABLE, files: under('broll', 'image', 'video') },
+    // a card per script line: its What we see, what the edit plays there, its plans (clips/plans/clip-NN-….json) and takes
+    { key: 'storyboard', label: 'Storyboard', panel: (rec, dir, files, blocks) => lineCards(dir, files, blocks, { section: SCRIPT_TABLE.section }) },
     { key: 'edit', label: 'Edit', files: any(EXPORTED, ROOT_EXPORT) },
   ],
   ugc: [ // creator-filmed: write-copy's brief template, built section by section, then the edit
@@ -352,7 +424,7 @@ const FAMILIES = {
   ],
   motion: [ // make-motion-graphics: coded, nothing generated but its sounds
     { key: 'script', label: 'Script', section: /^(storyboard|shots)$/i, pick: /^\|/, cols: /^(#|line|what we see)$/i },
-    { key: 'sounds', label: 'Sounds', files: any(under('sfx', 'audio'), under('music', 'audio')) },
+    { key: 'sounds', label: 'Sounds', optional: true, files: any(under('sfx', 'audio'), under('music', 'audio')) },
     { key: 'edit', label: 'Edit', files: EXPORTED },
   ],
   overlay: [ // make-text-over-broll: text cards over B-roll, no one speaking
@@ -377,7 +449,7 @@ FAMILIES.podcast = [LOOK, SCRIPT, ...REST];
 
 function familyOf(format) {
   const f = format.toLowerCase();
-  if (f === 'animation' || f === 'slides') return 'animation'; // make-ai-slides shares the storyboard view
+  if (f === 'animation' || f === 'slides' || f === 'narrated-drama') return 'animation'; // make-ai-slides and make-narrated-drama share the storyboard view
   if (f === 'motion') return 'motion';
   if (/song/.test(f)) return 'song';
   if (/podcast/.test(f)) return 'podcast';
@@ -398,7 +470,7 @@ function genericSteps(brandDirAbs, family, files, rec) {
     const sec = hasSection(blocks, def);
     const own = [...(sec || (def.whole && brief && !hasSection(blocks, CONCEPT)) ? [brief] : []), ...(def.files ? files.filter(def.files) : [])];
     const fields = own.length ? [] : (def.fields?.(rec) || []).filter(([, v]) => v);
-    const extra = def.panel?.(rec, brandDirAbs, files) || (!sec && def.fallback?.(rec, brandDirAbs, files)) || null;
+    const extra = def.panel?.(rec, brandDirAbs, files, blocks) || (!sec && def.fallback?.(rec, brandDirAbs, files)) || null;
     if (def.optional && !own.length) continue;
     steps.push({
       key: def.key,
@@ -411,11 +483,72 @@ function genericSteps(brandDirAbs, family, files, rec) {
   return steps;
 }
 
+// The Sheets step, a checklist of the storyboard's SHEETS table (| Sheet | Kind | Lines | Details | Voice |, Kind a
+// character, setting or prop, Lines the STORYBOARD rows it is in: "1–9, 12", each shown with its line): each subject with its files (sheets/<stem>.png, sheets/<stem>-….png), Pending (none), To pick
+// (takes, sheets/<stem>-<letter>.png, none picked in sheets.json) or Picked; a plain sheets/<stem>.png (the product's
+// crop) needs no pick. Without the table, the takes' subjects, ungrouped.
+const SHEETS = { section: /^sheets$/i, pick: /^\|/ };
+const KINDS = [['character', 'Characters', /char|cast|person/i], ['setting', 'Settings', /set|place|loc/i], ['prop', 'Props', /./]];
+function sheetsStep(brandDirAbs, folder, files, blocks = []) {
+  const byRel = new Map(files.map((f) => [f.rel, f]));
+  const picks = readJson(join(brandDirAbs, 'outputs', folder, 'sheets.json'), {}) || {};
+  const sheets = files.filter(under('sheets', 'image')).map((f) => {
+    const subject = SHEET_TAKE.exec(f.rel)?.[1];
+    return { name: f.rel.slice(7), p: f.p, v: f.v, gen: readGen(brandDirAbs, byRel, f), ...(subject && { subject, picked: picks[subject] === f.rel }) };
+  });
+  const { head, rows } = sectionTable(blocks, SHEETS.section);
+  const at = (re) => head.findIndex((h) => re.test(h.trim()));
+  const [cs, ck, cl, cd, cv] = [/^sheet$/i, /^kind$/i, /^lines?$/i, /^details$/i, /^voice$/i].map(at);
+  const sb = sectionTable(blocks, /^(storyboard|shots)$/i), sbAt = (re) => sb.head.findIndex((h) => re.test(h.trim()));
+  const [sn, sl, sw] = [/^#$/, /^line$/i, /^what we see$/i].map(sbAt);
+  const lineText = new Map(sn < 0 ? [] : sb.rows.map((r) => [+r[sn], (r[sl] || r[sw] || '').trim()]));
+  const lines = (c) => String(c || '').split(/[,;]/).flatMap((part) => {
+    const [a, b = a] = part.split(/[–—-]/).map((x) => parseInt(x, 10));
+    return Number.isFinite(a) && Number.isFinite(b) && b >= a && b - a < 500 ? Array.from({ length: b - a + 1 }, (_, i) => a + i) : [];
+  }).map((n) => ({ n, text: lineText.get(n) || '' }));
+  const plain = (c) => String(c ?? '').replace(/[`*]/g, '').trim().toLowerCase();
+  const subjects = cs < 0 ? [] : rows.map((r) => ({ stem: plain(r[cs]), kind: KINDS.find(([, , re]) => re.test(r[ck] || ''))[0], lines: cl < 0 ? [] : lines(r[cl]), linesText: cl < 0 ? '' : (r[cl] || '').trim(), details: r[cd]?.trim() || '', voice: r[cv]?.trim() || '' })).filter((x) => x.stem);
+  if (!subjects.length) {
+    const takes = new Set(sheets.map((x) => x.subject).filter(Boolean)), chosen = [...takes].filter((k) => sheets.some((x) => x.subject === k && x.picked));
+    return { done: sheets.length > 0 && chosen.length === takes.size,
+      count: takes.size > chosen.length ? `${chosen.length}/${takes.size} picked` : sheets.length ? String(sheets.length) : '', panel: sheets.length ? { sheets } : {} };
+  }
+  // Each file goes to the longest stem it starts with.
+  const byLength = [...subjects].sort((a, b) => b.stem.length - a.stem.length);
+  for (const x of sheets) {
+    const base = x.name.replace(/\.[^.]+$/, '');
+    x.of = byLength.find((o) => base === o.stem || base.startsWith(`${o.stem}-`))?.stem;
+    if (base === x.of) x.picked = true;
+  }
+  for (const o of subjects) {
+    const own = sheets.filter((x) => x.of === o.stem);
+    o.status = own.some((x) => x.picked) ? 'picked' : own.some((x) => x.subject === o.stem) ? 'pick' : 'pending';
+  }
+  // Each storyboard row's subjects (from Lines), with the picked file, for the storyboard table's pills.
+  const rowSheets = {};
+  for (const o of subjects) {
+    const f = sheets.find((x) => x.of === o.stem && x.picked), pill = { stem: o.stem, ...(f && { name: f.name, p: f.p, v: f.v }) };
+    for (const { n } of o.lines) (rowSheets[n] ||= []).push(pill);
+  }
+  const picked = subjects.filter((o) => o.status === 'picked').length;
+  return { rowSheets, done: picked === subjects.length, count: `${picked}/${subjects.length} picked`,
+    panel: { sheets, groups: KINDS.map(([k, label]) => ({ label, subjects: subjects.filter((o) => o.kind === k) })).filter((g) => g.subjects.length) } };
+}
+
+// A drama's Clips step: a card per line, as a song's; done once every clip has a picked take (clips.json).
+function dramaClips(cards) {
+  const clips = [...new Set((cards?.lineCards || []).map((c) => c.clip))], picked = clips.filter((n) => cards.lineCards.some((c) => c.clip === n && c.pick));
+  return { key: 'clips', label: 'Clips', done: clips.length > 0 && picked.length === clips.length, count: clips.length ? `${picked.length}/${clips.length} picked` : '', panel: cards || {} };
+}
+
 // make-ai-animation: Concept · Script · Voice · Sheets · Frames · Clips · Edit. storyboard.md holds the concept, the
 // notes and the shot table (its STORYBOARD section; Script shows its #, Line and What we see); voice.json the picked take.
 // make-ai-slides: Concept · Script · Voices · Storyboard · Sheets · Frames · Clips · Edit, the script in script.md.
+// make-narrated-drama: Concept · Script (script.md) · Voice · Storyboard (storyboard.md's table) · Sheets · Clips · Edit.
 const SHOTS = { section: /^(storyboard|shots)$/i, pick: /^\|/, cols: /^(#|line|what we see)$/i };
-function animationSteps(brandDirAbs, folder, files, slides) {
+const DRAMA_SHOTS = { ...SHOTS, cols: /^(#|time|clip|line|what we see)$/i }; // the storyboard step also shows each line's timestamp and clip
+function animationSteps(brandDirAbs, folder, files, kind) {
+  const slides = kind === 'slides', drama = kind === 'drama';
   const byRel = new Map(files.map((f) => [f.rel, f]));
   const doc = (rel) => { const f = byRel.get(rel); return f ? { f, blocks: parseDoc(readText(brandDirAbs, f.p)).blocks } : null; };
   const sbDoc = doc('storyboard.md'), scriptDoc = doc('script.md');
@@ -424,13 +557,14 @@ function animationSteps(brandDirAbs, folder, files, slides) {
   const shots = rows.filter((r) => r.n != null);
   const framed = shots.filter((s) => s.frame).length;
   const clipped = shots.filter((s) => s.clips.length).length;
-  // A doc's sections for a step (else the whole doc).
-  const docPanel = (d, def) => ({ files: present([d.f], files), ...(hasSection(d.blocks, def) ? { view: viewOf(def) } : {}) });
+  const { rowSheets, ...sheetStep } = sheetsStep(brandDirAbs, folder, files, [sbDoc, scriptDoc].find((d) => d && hasSection(d.blocks, SHEETS))?.blocks);
+  // A doc's sections for a step (else the whole doc); the shot table's rows get their sheets as pills.
+  const docPanel = (d, def) => ({ files: present([d.f], files),
+    ...(hasSection(d.blocks, def) ? { view: { ...viewOf(def), ...(rowSheets && (def === SHOTS || def === DRAMA_SHOTS) && { sheets: rowSheets }) } } : {}) });
   const conceptDoc = [sbDoc, scriptDoc].find((d) => d && hasSection(d.blocks, CONCEPT));
   const takes = files.filter(any(under('audio', 'audio'), under('voice', 'audio')));
   const picked = readJson(join(brandDirAbs, 'outputs', folder, 'voice.json'), {})?.take;
   const voicesMd = files.filter((f) => f.rel === 'voices.md');
-  const sheets = files.filter(under('sheets', 'image')).map((f) => ({ name: f.rel.slice(7), p: f.p, v: f.v, gen: readGen(brandDirAbs, byRel, f) }));
   const edit = files.filter(EXPORTED);
   const progress = (n) => (shots.length ? `${n}/${shots.length}` : '');
   const shotCount = shots.length ? `${shots.length} shot${shots.length === 1 ? '' : 's'}` : '';
@@ -440,15 +574,21 @@ function animationSteps(brandDirAbs, folder, files, slides) {
       { key: 'script', label: 'Script', done: !!(scriptDoc || shots.some((s) => s.lines.length)), panel: scriptDoc ? docPanel(scriptDoc, SCRIPT_TABLE) : {} },
       { key: 'voices', label: 'Voices', done: takes.length > 0, panel: takes.length ? { files: present(takes, files) } : {} },
       { key: 'storyboard', label: 'Storyboard', done: shots.length > 0, count: shotCount, panel: shots.length ? { storyboard: true } : {} },
+    ] : drama ? [
+      { key: 'script', label: 'Script', done: !!scriptDoc, panel: scriptDoc ? docPanel(scriptDoc, SCRIPT_TABLE) : {} },
+      { key: 'voices', label: 'Voice', done: !!picked, count: takes.length && !picked ? `${takes.length} to pick from` : '',
+        panel: takes.length ? { voices: takes.map((f) => ({ name: f.rel, p: f.p, v: f.v, picked: f.rel === picked })) } : {} },
+      { key: 'storyboard', label: 'Storyboard', done: shots.some((s) => s.see), count: shotCount, panel: sbDoc && shots.length ? docPanel(sbDoc, DRAMA_SHOTS) : {} },
     ] : [
       { key: 'script', label: 'Script', done: shots.length > 0, count: shotCount, panel: sbDoc && shots.length ? docPanel(sbDoc, SHOTS) : {} },
       // Narrated: done once a take is picked; dialogue: once the voice blocks are written (the clips make the voices).
       { key: 'voices', label: 'Voice', done: !!picked || (voicesMd.length > 0 && !takes.length), count: takes.length && !picked ? `${takes.length} to pick from` : '',
         panel: { ...(voicesMd.length ? { files: present(voicesMd, files) } : {}), ...(takes.length ? { voices: takes.map((f) => ({ name: f.rel, p: f.p, v: f.v, picked: f.rel === picked })) } : {}) } },
     ]),
-    { key: 'sheets', label: 'Sheets', done: sheets.length > 0, count: sheets.length ? String(sheets.length) : '', panel: sheets.length ? { sheets } : {} },
-    { key: 'frames', label: 'Frames', done: shots.length > 0 && framed === shots.length, count: progress(framed), panel: shots.length ? { storyboard: true } : {} },
-    { key: 'clips', label: 'Clips', done: shots.length > 0 && clipped === shots.length, count: progress(clipped), panel: shots.length ? { storyboard: true } : {} },
+    { key: 'sheets', label: 'Sheets', ...sheetStep },
+    ...(drama ? [] : [{ key: 'frames', label: 'Frames', done: shots.length > 0 && framed === shots.length, count: progress(framed), panel: shots.length ? { storyboard: true } : {} }]),
+    drama ? dramaClips(sbDoc && lineCards(brandDirAbs, files, sbDoc.blocks, { byClip: true }))
+      : { key: 'clips', label: 'Clips', done: shots.length > 0 && clipped === shots.length, count: progress(clipped), panel: shots.length ? { storyboard: true } : {} },
     { key: 'edit', label: 'Edit', done: edit.length > 0, panel: edit.length ? { files: present(edit, files) } : {} },
   ];
   return { steps, storyboard: shots.length ? { blocking: sb.blocking, rows } : null };
@@ -460,6 +600,21 @@ function metaStep(brandDirAbs, files, rec) {
   const fields = own.length ? [] : Object.entries(rec?.meta || {}).map(([k, v]) => [k, displayText(v)]).filter(([, v]) => v);
   return { key: 'meta', label: 'Meta copy', script: true, done: !!(own.length || fields.length), // its primary text's length and voice (MdEditor's Spoken)
     panel: { ...(fields.length ? { fields } : {}), ...(own.length ? { files: present(own, files, brandDirAbs) } : {}) } };
+}
+
+// What a step's generations billed so far: the sidecar costs of what it shows (Frames and Clips: the storyboard's).
+function stepCost(step, storyboard) {
+  const seen = new Set();
+  let usd = 0, any = false;
+  const walk = (x) => {
+    if (!x || typeof x !== 'object' || seen.has(x)) return;
+    seen.add(x);
+    if ('model' in x && typeof x.cost === 'number') { usd += x.cost; any = true; return; }
+    for (const v of Array.isArray(x) ? x : Object.values(x)) walk(v);
+  };
+  walk(step.panel);
+  if (step.panel?.storyboard && storyboard && (step.key === 'frames' || step.key === 'clips')) walk(storyboard.rows.map((r) => (step.key === 'frames' ? r.frame : r.clips)));
+  return any ? +usd.toFixed(4) : null;
 }
 
 // Done / current / todo: the step after the furthest done step is current; gaps stay todo.
@@ -475,8 +630,10 @@ function adWorkflow(brandDirAbs, folder) {
   const rec = readRecord(brandDirAbs, head.id);
   const family = familyOf(head.format);
   const { steps, storyboard = null } = family === 'animation'
-    ? animationSteps(brandDirAbs, folder, files, /slides/i.test(head.format))
+    ? animationSteps(brandDirAbs, folder, files, /slides/i.test(head.format) ? 'slides' : /drama/i.test(head.format) ? 'drama' : 'animation')
     : { steps: genericSteps(brandDirAbs, family, files, rec) };
+  const sheets = family === 'song' && steps.find((s) => s.key === 'sheets');
+  if (sheets) { const brief = files.filter(ROOT_MD).pop(); const { rowSheets, ...step } = sheetsStep(brandDirAbs, folder, files, brief && parseDoc(readText(brandDirAbs, brief.p)).blocks); Object.assign(sheets, step); }
   const footage = steps.some((s) => s.key === 'footage') ? footageView(brandDirAbs, files.filter(ROOT_MD).pop(), files) : null;
   if (footage) {
     const asked = footage.rows.filter((r) => !r.extra), n = asked.length, clipped = asked.filter((r) => r.clip).length;
@@ -493,9 +650,11 @@ function adWorkflow(brandDirAbs, folder) {
     const open = edit.comments.filter((n) => n.status === 'open' || n.status === 'seen').length;
     const review = edit.comments.filter((n) => n.status === 'done').length;
     const count = open ? `${open} comment${open === 1 ? '' : 's'}` : review ? `${review} to review` : last.count;
-    Object.assign(last, { done: true, count, panel: { editor: true } });
+    // Done once its clips are (an edit started early still opens here).
+    Object.assign(last, { done: !steps.some((s) => s.key === 'clips' && !s.done), count, panel: { editor: true } });
   }
   steps.push(metaStep(brandDirAbs, files, rec));
+  for (const s of steps) { const usd = stepCost(s, storyboard); if (usd != null) s.cost = usd; }
   return { ...head, status: rec?.status || '', steps: withStates(steps), storyboard, footage, edit, comments: docComments(dir) };
 }
 

@@ -162,7 +162,8 @@ function deltaSummary(verb, nNew, nUpd, nSame) {
   if (nUpd) parts.push(`${nUpd} updated`);
   return `${verb} ${parts.join(', ')}${nSame ? ` · ${nSame} already up to date` : ''}`;
 }
-const report = (scope, line) => console.log(scope.kind === 'brand' ? line : `workspace ${CUSTOM}: ${line}`);
+// Each line names its store (Playbook's has flush), so no one mistakes where a brand went.
+const report = (scope, line) => console.log(`${scope.kind === 'brand' ? '' : `workspace ${CUSTOM}: `}${line} (${scope.store.flush ? 'Playbook' : 'R2'})`);
 const empty = (scope, remote) => scope.kind === 'custom' && !remote.size && !existsSync(scope.dir);
 
 async function push(path, withOriginals, force) {

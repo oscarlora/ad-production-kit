@@ -31,19 +31,18 @@ export async function embedAll({ media, force = false }) {
   const live = new Set(recs.map((r) => r.id));
   for (const id of Object.keys(store.items)) if (!live.has(id)) delete store.items[id];
 
-  const jobs = [];
-  for (const r of todo) {
-    jobs.push({ id: r.id, text: docText(titleOf(r), recordText(r)) });
-    (r.scenes || []).forEach((s, i) => s.description && jobs.push({ id: r.id, i, text: docText(`${titleOf(r)} scene ${i + 1}`, s.description) }));
-  }
-  if (jobs.length) {
-    const vecs = [];
-    for (let n = 0; n < jobs.length; n += 100) {
-      vecs.push(...await embed(jobs.slice(n, n + 100).map((j) => j.text)));
-      console.log(`embedded ${Math.min(n + 100, jobs.length)}/${jobs.length}`);
+  // 25 records at a time, saved after each, so a stopped run keeps what it did and memory stays low.
+  for (let g = 0; g < todo.length; g += 25) {
+    const group = todo.slice(g, g + 25), jobs = [];
+    for (const r of group) {
+      jobs.push({ id: r.id, text: docText(titleOf(r), recordText(r)) });
+      (r.scenes || []).forEach((s, i) => s.description && jobs.push({ id: r.id, i, text: docText(`${titleOf(r)} scene ${i + 1}`, s.description) }));
     }
-    for (const r of todo) store.items[r.id] = { sig: sigOf(r), scenes: [] };
+    const vecs = await embed(jobs.map((j) => j.text));
+    for (const r of group) store.items[r.id] = { sig: sigOf(r), scenes: [] };
     jobs.forEach((j, n) => { if (j.i == null) store.items[j.id].text = packVec(vecs[n]); else store.items[j.id].scenes[j.i] = packVec(vecs[n]); });
+    writeFileSync(catalogPaths(media).vectors, JSON.stringify(store));
+    console.log(`embedded ${Math.min(g + 25, todo.length)}/${todo.length}`);
   }
   writeFileSync(catalogPaths(media).vectors, JSON.stringify(store));
   return { embedded: todo.length, total: recs.length };

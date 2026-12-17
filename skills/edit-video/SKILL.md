@@ -25,7 +25,8 @@ sound itself (a cleaned or cloned voice) is made as a file. What the editor can'
 2. **Write the document:** tracks top to bottom (hook and text, captions, video, voice, music, SFX),
    every time on the timeline clock, one clip at a time per track (what overlaps in time goes on its own track; Studio shows it that way and saves it so on the user's first edit). Clips trim with `in`, play at `rate` and get `transition`s. Studio labels a media clip by its file name; give it a `name` only to link a take's picture and voice. A speaker's
    take goes in whole: `tighten` finds where its speech starts and ends (a transcript's word ends run early).
-   Anything that changes over time (zoom, volume, saturation…) takes keyframes. An element built from several tracks
+   Anything that changes over time (zoom, volume, saturation…) takes keyframes, at timeline times too, not the clip's
+   (a clip at 10.4 s zooms with `[[10.4, 1.5, "ease"], [12.7, 1.9]]`). An element built from several tracks
    (an end card and its offer lines, a hook's stacked text and badge, a motion graphic, a list) goes in one `group`
    named for it (`"group": "End card"` on each, the tracks together); Studio shows it folded into one row.
 3. **Captions:** `captions --words <transcript or song timing>` writes word-timed lines (**caption-video**).
@@ -90,13 +91,17 @@ zoom keyframes set again per stretch, every keyframed track moved with its clips
 across each join.
 
 - **Cuts and pacing** — shots on the voiceover's lines (`place`); cut to music: a music-led stretch cuts on
-  the downbeats, and under a voiceover each shot cuts on the half-beat at or just before its word, never after it; `cut` removes a stretch (a pause,
+  the downbeats, and under a voiceover each shot cuts on the half-beat at or just before its word, never after it. A voiceover
+  that reads the on-screen cards is one take with linking words between cards ("Then…", "And…"), each card showing
+  as its sentence starts; a shot held past ~4 s drifts, so split it with a second clip of the same thing; `cut` removes a stretch (a pause,
   a line) from every track and closes the gap, captions and keyframes included; `move` puts a line
   (every track's layers over it) at another cut, to reorder lines. For a real speaker
   (UGC, talking head), `tighten` takes out every breath, lead-in and pause by waveform, guarded by the
-  words; run it once the takes are placed, and again after any retake. Then find the pauses it left, again after any take swap or speed change: transcribe the `audio` mix (music muted), read it for a phrase said twice (two tries both kept), and take every gap over ~0.25 s between words (a loudness threshold misses pauses filled with a breath or room tone), bound each by where her speech stops and restarts (10 ms loudness steps), and `cut` each to ~0.12 s. A quiet stretch inside a word (the closed lips of the "p" in "improve") is not a pause: after the cuts, transcribe the whole mix and undo any cut that lost or split a word. A soft last sound (the "ss" of "moodiness", the "n" of "iron") can fall outside a line's end: check every cut's tail, high-passed (~3 kHz) for an s and full band for an n or m, and extend to keep it. A join between two tries starts on the new try's first word: settle every `check` "cuts into sound" by transcribing the mix across it (`audio --from --to --transcribe`), never by assuming, since a stray syllable of the other try ("…dy it took") reads as a bad take. To drop a word mid-line, cut from
-  the quiet after the word before it to the closed mouth just before the next word's release (10 ms loudness
-  steps show both), never inside sounds that run together, and from a take where the word stands apart if
+  words; run it once the takes are placed, and again after any retake. Then find the pauses it left, again after any take swap or speed change: transcribe the `audio` mix (music muted), read it for a phrase said twice (two tries both kept), and take every gap over ~0.25 s between words (a loudness threshold misses pauses filled with a breath or room tone), bound each by where her speech stops and restarts (10 ms loudness steps), and `cut` each to ~0.12 s. A quiet stretch inside a word (the closed lips of the "p" in "improve") is not a pause: after the cuts, transcribe the whole mix and undo any cut that lost or split a word. A soft last sound (the "ss" of "moodiness", the "n" of "iron") can fall outside a line's end: check every cut's tail, high-passed (~3 kHz) for an s and full band for an n or m, and extend to keep it. A join between two tries starts on the new try's first word: settle every `check` "cuts into sound" by transcribing the mix across it (`audio --from --to --transcribe`), never by assuming, since a stray syllable of the other try ("…dy it took") or of a dropped word ("story-a…", "…ber you") reads as a glitch. To drop a word mid-line, cut from
+  the end of the word before it to the start of the next word, each on a loudness dip (10 ms steps). A dip can sit
+  inside a word (the "b" of "November") and word times run a syllable off, so test each edge: move it one dip at a
+  time and transcribe the join; the first dip where the transcript reads right ("fact that", not "factor that") is
+  the word's edge. Never cut inside sounds that run together; use a take where the word stands apart if
   one has it; keep both sides in the same take, and check by ear. When two tries run together with no quiet between them, keep the take as said: a repeated word reads natural, a garbled join doesn't. Across any join, match the two words' loudness by turning the louder one down, and never leave a gap of digital silence (her room tone carries through). A wrong number is fixed the same way, by
   cutting its extra syllable ("sixty-three" → "sixty"), never by muting the rest of the line. Punch in ~1.2× at
   the cut only when the jump shows (a smaller step reads as a jump); when it barely does, a push reads as a mistake.
@@ -124,6 +129,9 @@ across each join.
   No zooms on her: a cut-out pushing in over a still background reads fake. Beside a card she points
   at it: check each pointing gesture on a sheet and `flip` the shots where she points away (not one
   where she points straight up with both hands).
+  A reaction under someone else's voice (a mashup hook) comes from a silent clip (an empty transcript), never one
+  whose lips move: frozen or slowed frames hiding the talking read fake. Dark footage mattes badly: give her a
+  rough soft spot shaped around her head and shoulders (a blurred drawn matte), not a box.
 - **Transitions** — UGC: hard cuts, anything else only on request. Otherwise `transition` on the
   incoming clip: fade for a mood shift, slide, push or wipe for a jump in place or time.
 - **Zooms** — plan them all before keyframing any: list the sentences and key phrases with their times, then give
@@ -164,7 +172,8 @@ across each join.
   the layer's corners.
 - **Open and close on a move** — open on a fast push-out (1.2 → 1.0 in ~0.2 s, `ease`), its fastest
   moment on the whoosh's peak; close on a fast zoom (~3×, `track --zoom`) onto the product after the
-  last word, centered and above the badge, the offer coming in once the zoom clears the face.- **Color** — `match` grades every clip toward the median look (`--ref` toward one clip); `grade`
+  last word, centered and above the badge, the offer coming in once the zoom clears the face.
+- **Color** — `match` grades every clip toward the median look (`--ref` toward one clip); `grade`
   takes exposure, contrast, saturation, temperature, grain, vignette, each keyframable.
 - **Sound** — you choose it: music (**add-music**) and effects (**generate-sfx**); reference a shared
   library file in place (`../../../../Shared/Library/inputs/media/<file>`). An effect earns its place by marking something (a
@@ -173,7 +182,8 @@ across each join.
   flat level (**add-music**); `moves` lists where the picture moves, for effects on actions.
   A noisy or mumbled voice: **generate-voice** (`isolate`, `patch`). Footage shot in several rooms runs every clip,
   each version's hook included, through the same voice fix before the edit (`enhance`, or `isolate`; the workspace's
-  call), then each shot's level is matched to the rest. A patched or cloned line sits in the edit dry
+  call), then each shot's level is matched to the rest. A speaker's own takes, even from two sessions, get only
+  `volume`: eq, compression or echo on them reads processed. A patched or cloned line sits in the edit dry
   and is matched there: `voice-match --clip <it> --ref <the speaker's own take>` writes its eq, compression, room
   echo and volume until each band is within ~2 dB, and a looped `audio` clip of the take's room tone (a pause in it)
   runs quietly under it. With no music (ASMR), every
@@ -186,7 +196,11 @@ across each join.
   above it as "X = Y"; a line on how something works (X runs on Y) gets a full-screen motion graphic of a visual analogy a
   child would get (one battery powering what she names), minimal: dark background, one accent, thin lines, smooth fades,
   timed to her words, no sound effects. Something she names that has footage (the capsules, an ingredient's source) plays as full-screen
-  B-roll, not an overlay.
+  B-roll, not an overlay; an ingredient shows its living source (the animal on its land, the plant picked by hand), never raw
+  meat, which reads as disgust. A study she cites shows as a screenshot whose own visible words state her point (its title or
+  headline, highlighted), not a page that only relates to it. A comparison (X vs Y) is one minimal static chart: a dark
+  see-through panel holding a short title and one row per item, its label and bar inside, under the product rather than over
+  its label; no build-up animation on anything shown under ~2 s.
 - **Text** — hook, lists and end card as `text` / `rect` / `image` clips. Text overlays cut in, no entrance animation, unless the user asks. Everything sits where both
   feeds show it: inside the 4:5 crop (y 285–1635 on 1920) and above the Reels UI, which covers the
   bottom ~35% (so no text below y ~1250), with room to spare — about 90 px inside the zone on every
@@ -205,7 +219,7 @@ across each join.
   sentence (**caption-video**, Hook); when that text is shortened or moved, the captions come back for what it no longer covers. Break text into lines by hand (`\n`) on its spoken beats, one phrase
   per line ("Spent more on supplements / than your car insurance? / You need to hear this" is three), the lines of
   similar length and never one word alone on a line, and never a dot (·) between phrases. When the speaker lists things, stack them: one line per item with an
-  emoji (a person in it matches the viewer: a woman for a women's ad), in on its word with a soft ding, held to the cut. Small print
+  emoji (a person in it matches the viewer: a woman for a women's ad), in on its word with no sound, held to the cut. Small print
   (a results disclaimer: small white text, no outline, opacity 0.7, a light shadow) sits at the very bottom edge, the one thing allowed outside the safe zone, and shows only beside the claim it covers, never in the hook, and none in a
   first-person story. Text marks facts, lists and proof; the speaker's own experience ("my skin hasn't
   looked this calm") stays in the captions, since a graphic over it reads as an ad. Cards and
@@ -213,6 +227,10 @@ across each join.
   corner radius and fill for all of them, each thing in its own box (benefits apart from the review).
   The hook text names the problem as the viewer pictures it ("breaking out like you're 14 again"),
   not a summary of it, and a hook card shows whole from the first frame, never built up item by item.
+  A hook that steps through results over time (A, then B, then C) zigzags: each step on its own line,
+  offset left and right, joined by hand-drawn marker arrows (white, no outline, the text's soft shadow, an
+  open V head) leaving the side of one line and pointing into the near side of the next, so the eye reads
+  the chain at a glance.
 - **Short cuts** — more ads from the same footage, under 30 s: **recut-shorts**.
 - **Other placements** — `reframe --size 1080x1350` (4:5) or `1080x1080` into a new version, then
   check its text on a `frames` sheet.
@@ -228,7 +246,7 @@ across each join.
 
 The Studio preview is the live edit, so review and revisions never need an export. Export only when the user
 asks or approves the cut; with several versions, only once every one is approved, then all together. An approval
-also means push to R2 right after the export (and again after each later approval). `node tools/edit-video.mjs export outputs/<ad>/edit.json` (or the user's Export button): H.264 + AAC at
+also means pushing the brand (AGENTS.md) right after the export (and again after each later approval). `node tools/edit-video.mjs export outputs/<ad>/edit.json` (or the user's Export button): H.264 + AAC at
 −14 LUFS into `final/<id>_<initials>_V<n>_…mp4`, about 20 s for 80 s of 1080p; `--out` names it per the brand's
 brief template if it has one. Several versions go in one command (`export edit.json edit-v2.json …`), all at once (one by one on a light computer). `--scale 0.5` makes a quick draft,
 `--from`/`--to` a section. Never grade your own render; hand over the path.
@@ -239,5 +257,5 @@ match what the phone shows instead of looking washed out. The SDR copy is made o
 temp folder; the first preview or export of a long clip waits for it, roughly 0.75x real time). SDR files pass
 through untouched, and exports are tagged BT.709. Or shoot SDR: iPhone Settings > Camera > Record Video > HDR Video off.
 
-With R2, final cuts are heavy files a plain push skips: push with
+Final cuts are heavy files a plain push skips: push with
 `node tools/sync-brand.mjs --push workspaces/<WS>/<Brand> --originals`.

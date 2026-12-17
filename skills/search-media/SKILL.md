@@ -26,7 +26,7 @@ tool uses it).
    says `[keywords]`, vectors are missing; run `embed-media`.
 2. **Judge** — look at the top candidates' proxies (`_catalog/proxies/<id>.jpg`) or keyframes and
    keep only true matches.
-3. **Show** — when the user asks to see what we have, open the kept hits in Studio's Media page, in rank
+3. **Show** — whenever you name hits to the user, open them in a new tab of Studio's Media page, in rank
    order: `/<Workspace>/<Brand>/media?ids=00312,00452` (**open-studio**; swipe items show there too).
 4. **Use** — pass the original's path (`inputs/media/<name>`) to the generator. If it isn't
    local (a light pull), presign it from R2:

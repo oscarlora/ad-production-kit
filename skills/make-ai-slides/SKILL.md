@@ -58,7 +58,7 @@ wherever the line allows; the examples above aren't defaults.
 ## 5. Frames
 
 Frame 1 first; the chosen take locks the look. Make a sheet for any recurring
-character (**make-ai-animation** step 4), then generate the rest in parallel, each with frame 1 as
+character (**write-image-prompt**'s Sheets), then generate the rest in parallel, each with frame 1 as
 reference 1, plus the sheet or the real product (`sheets/product.png`, per **write-prompt**'s product
 rules):
 
@@ -84,7 +84,7 @@ flag what's off to the user.
 **write-video-prompt**, Video model. Group whole shots into chunks no longer than it takes (never split
 a shot), pass their frames in order, and run every chunk at once (long renders: AGENTS.md):
 
-    node tools/generate-video.mjs --prompt-file <ad>/prompts/chunk-01.txt \
+    node tools/generate-video.mjs --model seedance-2.5 --prompt-file <ad>/prompts/chunk-01.txt \
       --image <ad>/frames/frame-01.png --image <ad>/frames/frame-02.png --image <ad>/frames/frame-03.png \
       --aspect 16:9 --duration <chunk seconds, rounded up> --out <ad>/clips/chunk-01.mp4 --timeout 1500
 

@@ -45,9 +45,13 @@ The **concept** is product + persona + angle + format. Then copy, then design.
    renders, which show on Drafts and Final. Studio shows it on the Plan step, where the user reads and edits it; say in
    one line it's there, and build on their yes.
 8. **Approve** — on the user's yes, or their Approve in Studio, the render moves to `final/` as the next final
-   version (**write-prompt**, filename convention).
+   version (**write-prompt**, filename convention). A stray mark on a good render (a quote, a speck) is painted out
+   by code (`ffmpeg -vf delogo=x:y:w:h` over its box, on the 4:5 and its Story), never regenerated: the rest stays
+   pixel-identical. Versions "in other styles" keep the scene, layout and copy and change only the rendering
+   (illustration, 3D, paper), unless the user asks for a new format.
 9. **Story version** — every image is made 4:5 first; once a 4:5 is approved, make its 9:16 Story
-    version by AI extension, never a new layout: `node tools/extend-to-story.mjs --in <approved 4:5>
+    unasked (Studio's Approve reaches you through the review loop as a comment), by extension, never a new layout:
+    `node tools/extend-to-story.mjs --in <approved 4:5>
     --out drafts/<the 4:5's name>_Story.png --above "<what continues above>" --below "<what continues below>" --paste`,
     so the ad's text and product stay pixel-identical. A flat background that code can extend without hurting the
     design is extended by code: that bar takes `plain` as its text, and when both do, `--smear` instead (no

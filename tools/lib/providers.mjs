@@ -5,10 +5,10 @@
 // Submit once: when a provider returns a task id, poll it to the end (a second submission is a second
 // charge).
 
-import { existsSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { basename, dirname, extname, join, relative, resolve } from 'node:path';
-import { brandDirFrom, extForMime, inferBrand, inferWorkspace, loadEnv, mimeOf, sleep, wsKey } from './catalog.mjs';
+import { brandDirFrom, extForMime, failure, inferBrand, inferWorkspace, loadEnv, mimeOf, sleep, wsKey } from './catalog.mjs';
 import { fetchMissing, r2FromEnv } from './r2.mjs';
 
 // The only models tools accept by name. sunra = its sunra.ai id (tools add /<operation>; doc = its page,
@@ -27,6 +27,9 @@ export const MODELS = {
   'nano-banana-2.1': model('image', 'google/gemini-nano-banana-2.1', {
     fal: falAt('google/nano-banana-2.1', { 'text-to-image': '', 'image-editing': 'edit' }), gateway: 'google/gemini-nano-banana-2.1',
   }),
+  'nano-banana-3': model('image', 'google/gemini-nano-banana-3', {
+    fal: falAt('google/nano-banana-3', { 'text-to-image': '', 'image-editing': 'edit' }), gateway: 'google/gemini-nano-banana-3',
+  }),
   // fal's is the US-hosted build of the same model.
   'seedance-2.5': model('video', 'bytedance/seedance-2.5', {
     fal: falAt('bytedance/seedance-2.5/us', { ...VIDEO_OPS, 'draft-to-video': 'draft/complete' }), gateway: 'bytedance/seedance-2.5',
@@ -36,6 +39,7 @@ export const MODELS = {
   }),
   'minimax-h3-max': model('video', 'minimax/minimax-h3-max', { fal: falAt('minimax/h3-max', VIDEO_OPS), fallback: 'seedance-2.5' }),
   'heygen-video-1': model('video', 'heygen/heygen-video-1', { fallback: 'seedance-2.5' }),
+  'muse-video-2': model('video', 'meta/muse-video-2', { fallback: 'seedance-2.5' }),
   'gemini-3.8-flash-tts': model('speech', 'google/gemini-3.8-flash-tts', {
     fal: falAt('google/gemini-3.8-flash-tts', { 'text-to-speech': '', 'text-to-dialogue': '' }), gateway: 'google/gemini-3.8-flash-tts',
   }),
@@ -102,7 +106,7 @@ export const envHelp = (from = '--out') => `Env: <WORKSPACE>_SUNRA_API_KEY (fall
 // fallback runs only when the one before it rejects the request before generating. `blocker` = why
 // sunra can't take this request (checked locally, so nothing is uploaded); the runners throw
 // blocked(why). --provider forces one. Returns { results, provider }.
-export async function runProviders({ entry, provider = 'auto', ws, blocker, ...run }) {
+export async function runProviders({ entry, provider = 'auto', ws, blocker, out, ...run }) {
   const p = String(provider).toLowerCase();
   const names = Object.keys(PROVIDER_KEY);
   if (p !== 'auto' && !names.includes(p)) throw userError(`--provider must be ${names.join(' | ')} (got "${provider}").`);
@@ -112,6 +116,7 @@ export async function runProviders({ entry, provider = 'auto', ws, blocker, ...r
   if (!carries(first)) throw userError(`${entry.name} isn't on ${PROVIDER_NAME[first]}.`);
   if (!keyed(first)) throw userError(`Workspace ${ws} has no ${first} key. Add ${ws}_${PROVIDER_KEY[first]}=... to .env.`);
   const chain = p !== 'auto' ? [p] : names.filter((q) => carries(q) && keyed(q));
+  if (out) markGenerating(out, entry.name);
   for (const [i, q] of chain.entries()) {
     try {
       if (q === 'sunra' && blocker) throw blocked(`${entry.name} on sunra: ${blocker}.`);
@@ -127,12 +132,12 @@ export async function runProviders({ entry, provider = 'auto', ws, blocker, ...r
 
 // Retry a submit that failed before the job was accepted; `fatal` errors throw at once.
 // Never wrap a poll in this: that would be a second paid generation.
-export async function retryTransient(submit) {
+export async function retryTransient(submit, what = 'submit') {
   for (let attempt = 1; ; attempt++) {
     try { return await submit(); }
     catch (e) {
       if (e?.fatal || attempt >= 3) throw e;
-      console.error(`  submit failed (attempt ${attempt}/3): ${firstLine(e.message)} — retrying...`);
+      console.error(`  ${what} failed (attempt ${attempt}/3): ${firstLine(e.message)} — retrying...`);
       await sleep(3000);
     }
   }
@@ -223,25 +228,40 @@ export async function sunra(path, { body, ...opts } = {}) {
 
 // A local file hosted at a public URL: initiate returns where to PUT it, with the same content type
 // (sunra: https://docs.sunra.ai/platform/file-upload.md, keeping only the name's extension; fal: as
-// @fal-ai/client's storage does it).
+// @fal-ai/client's storage does it). Each try gets 60 s (more for a big file at 0.5 MB/s); a dropped or stalled one is
+// tried again, up to 3 times. Nothing is billed before the job is submitted.
 async function hostFile(refPath, initiate) {
   const abs = await localRef(refPath);
   if (!abs) return refPath;
-  const type = mimeOf(abs);
-  const { upload_url, file_url } = await initiate({ file_name: `ref${extname(abs).toLowerCase()}`, content_type: type });
-  const put = await fetch(upload_url, { method: 'PUT', headers: { 'Content-Type': type }, body: await readFile(abs) });
-  if (!put.ok) throw new Error(`upload failed for ${refPath}: HTTP ${put.status}`);
+  const type = mimeOf(abs), bytes = await readFile(abs);
+  const ms = Math.max(60_000, (bytes.length / 5e5) * 1000);
+  const file_url = await retryTransient(async () => {
+    const signal = AbortSignal.timeout(ms);
+    try {
+      const { upload_url, file_url } = await initiate({ file_name: `ref${extname(abs).toLowerCase()}`, content_type: type }, signal);
+      const put = await fetch(upload_url, { method: 'PUT', headers: { 'Content-Type': type }, body: bytes, signal });
+      if (!put.ok) throw Object.assign(new Error(`upload failed for ${refPath}: HTTP ${put.status}`), { status: put.status });
+      return file_url;
+    } catch (e) {
+      if (e.name === 'TimeoutError') throw new Error(`upload of ${basename(abs)} stalled for ${Math.round(ms / 1000)} s`);
+      if (e.status >= 400 && e.status < 500 && e.status !== 429) e.fatal = true;
+      throw e;
+    }
+  }, `upload of ${basename(abs)}`);
   console.error(`uploaded  ${basename(abs)} -> ${file_url}`);
   return file_url;
 }
-export const sunraUpload = (refPath) => hostFile(refPath, (body) => sunra('/storage/upload/initiate', { body }));
-export const falUpload = (refPath) => hostFile(refPath, (body) => fal('https://rest.fal.ai/storage/upload/initiate?storage_type=fal-cdn-v3', { body }));
+export const sunraUpload = (refPath) => hostFile(refPath, (body, signal) => sunra('/storage/upload/initiate', { body, signal }));
+export const falUpload = (refPath) => hostFile(refPath, (body, signal) => fal('https://rest.fal.ai/storage/upload/initiate?storage_type=fal-cdn-v3', { body, signal }));
 
 // One prediction on <model>/<operation>, polled to the end; returns the model's output object (its
 // schema: the model's API tab on sunra.ai). A bad key stops here; another 4xx on submit, or a failed
 // schema check, counts as pre-submit.
-export async function sunraJob(path, input, timeoutSec, { pollMs = 5000 } = {}) {
-  const id = await retryTransient(async () => {
+// A prediction that ran, then failed as invalid_input, is resubmitted once: sunra rejects a valid input that way now and
+// then (Seedance 2.5 at 720p with a video reference), and a failed prediction bills nothing.
+// task: an already-submitted prediction's request_id, to wait for and fetch instead of submitting (generate-video --task).
+export async function sunraJob(path, input, timeoutSec, { pollMs = 5000, retried = false, task } = {}) {
+  const id = task || await retryTransient(async () => {
     try { return (await sunra(`/queue/${path}`, { body: input })).request_id; }
     catch (e) {
       if (e.status >= 400 && e.status < 500 && e.status !== 429) Object.assign(e.status === 401 ? e : preSubmit(e), { fatal: true });
@@ -250,7 +270,9 @@ export async function sunraJob(path, input, timeoutSec, { pollMs = 5000 } = {}) 
   });
   if (!id) throw new Error(`sunra ${path} returned no request_id`);
   console.error(`task      ${path} -> ${id}`);
+  noteTask(id);
   const deadline = Date.now() + timeoutSec * 1000;
+  let ran = false;
   for (;;) {
     // A status call that fails on the network or the server is retried: the prediction keeps running.
     const s = await sunra(`/queue/requests/${id}/status`).catch((e) => {
@@ -262,13 +284,20 @@ export async function sunraJob(path, input, timeoutSec, { pollMs = 5000 } = {}) 
       if (!s.success) {
         const err = s.error || {};
         const fail = userError(`sunra ${id} failed: ${err.message || 'unknown'} (${[err.code, err.reason].filter(Boolean).join(', ')})`);
+        if (ran && !retried && err.code === 'invalid_input' && err.reason !== 'input_validation_failed') {
+          console.error(`  ${firstLine(fail.message)} — not billed; resubmitting once`);
+          return sunraJob(path, input, timeoutSec, { pollMs, retried: true });
+        }
         throw err.reason === 'input_validation_failed' ? preSubmit(fail) : fail;
       }
       const out = await sunra(`/queue/requests/${id}`);
-      console.error(`done      ${id}${s.billing?.amount != null ? `  $${s.billing.amount}` : ''}`);
+      const usd = parseFloat(s.billing?.amount ?? out?.billing?.amount);
+      if (Number.isFinite(usd)) spent.usd += usd, spent.known = true;
+      console.error(`done      ${id}${Number.isFinite(usd) ? `  $${usd}` : ''}`);
       return out;
     }
     if (s.status === 'CANCELED') throw userError(`sunra ${id} was canceled`);
+    if (s.status === 'IN_PROGRESS') ran = true;
     if (Date.now() > deadline) throw new Error(`sunra ${id} timed out after ${timeoutSec}s (status=${s.status}); it may still finish and bill — check sunra's dashboard before resubmitting`);
     console.error(`  ${id} ${s.status || 'pending'}${s.queue_position ? ` (queue ${s.queue_position})` : ''}`);
     await sleep(pollMs);
@@ -307,6 +336,7 @@ export async function falJob(endpoint, input, timeoutSec, { pollMs = 5000 } = {}
   const id = req.request_id;
   if (!id) throw new Error(`fal ${endpoint} returned no request_id`);
   console.error(`task      ${endpoint} -> ${id}`);
+  noteTask(id);
   const deadline = Date.now() + timeoutSec * 1000;
   for (;;) {
     // A status or result call that fails on the network (or a status call on the server) is retried: the request keeps running.
@@ -374,17 +404,46 @@ export const brandRel = (p) => (/^https?:\/\//i.test(p) || !inferBrand(p) ? p : 
 // A file's sidecar: gen/<stem>.gen.json in its folder, so the folder holds only media (older ones sit beside the file).
 // studio/lib/server/workflow.js and edit.js follow the same rule.
 export const sidecarOf = (p) => join(dirname(p), 'gen', basename(p).replace(/\.[^.]+$/, '') + '.gen.json');
+// While a render runs, its out file's sidecar says so ({ status: 'generating', model, at, pid, task }) for Studio.
+// writeSidecars replaces it on success; a failed run leaves { status: 'failed', error } (or the sidecar it had).
+// studio/lib/server/workflow.js reads it.
+let marker = null;
+export function markGenerating(out, model) {
+  const side = resolve(sidecarOf(out));
+  const prev = existsSync(side) ? readFileSync(side, 'utf8') : null;
+  marker = { side, data: { status: 'generating', model, at: new Date().toISOString(), pid: process.pid } };
+  mkdirSync(dirname(side), { recursive: true });
+  writeFileSync(side, JSON.stringify(marker.data, null, 2) + '\n');
+  process.on('exit', (code) => {
+    try {
+      if (!marker || !existsSync(side) || JSON.parse(readFileSync(side, 'utf8')).pid !== process.pid) return;
+      if (code === 0) rmSync(side);
+      else writeFileSync(side, prev ?? JSON.stringify({ ...marker.data, status: 'failed', error: failure.message || `exited with code ${code}` }, null, 2) + '\n');
+    } catch {}
+  });
+}
+const noteTask = (task) => {
+  if (!marker) return;
+  marker.data.task = task;
+  try { writeFileSync(marker.side, JSON.stringify(marker.data, null, 2) + '\n'); } catch {}
+};
 export const findSidecar = (p) => [sidecarOf(p), p.replace(/\.[^./]+$/, '') + '.gen.json'].find((s) => existsSync(s));
 
+// What this run's sunra jobs billed (USD), until writeSidecars splits it over the files saved.
+const spent = { usd: 0, known: false };
+
 // A sidecar for each saved file, read by the Studio. Ref paths are brand-relative when possible.
-// each[i] adds fields to saved[i]'s sidecar only.
+// each[i] adds fields to saved[i]'s sidecar only; cost: the run's billed USD, split evenly over the files.
 export async function writeSidecars(saved, { tool, model, provider, params = {}, refs = [], prompt, each = [] }) {
+  const cost = spent.known && saved.length ? +(spent.usd / saved.length).toFixed(4) : undefined;
+  Object.assign(spent, { usd: 0, known: false });
   const common = {
-    tool, model, provider, at: new Date().toISOString(),
+    tool, model, provider, at: new Date().toISOString(), ...(cost != null && { cost }),
     params: Object.fromEntries(Object.entries(params).filter(([, v]) => v != null && v !== '')),
     refs: refs.map(({ role, path }) => ({ role, path: brandRel(String(path)) })),
     prompt,
   };
+  marker = null;
   for (const [i, p] of saved.entries()) {
     const side = resolve(sidecarOf(p));
     await mkdir(dirname(side), { recursive: true })

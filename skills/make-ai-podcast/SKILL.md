@@ -111,13 +111,13 @@ than cutting words; if it rushes, cut words rather than adding seconds.
 **Hand off between clips.** End a clip mid-thought, on a line the speaker is about to continue, and
 open the next mid-sentence with that speaker already talking and moving.
 
-Make each prompt **fully self-contained**: restate every character, the set, and which reference
-image is which; never reference another clip.
+Make each prompt **fully self-contained**: say which reference image is which character and which is
+the set; never reference another clip.
 
 Lay each prompt out in Seedance's syntax (**write-video-prompt**), with these
 labeled blocks:
 
-- **TASK** — bring lines X–Y to life, vertical 9:16. Use each character's base image exactly as
+- **TASK** — bring lines X–Y to life. Use each character's base image exactly as
   their keyframe: do not redraw, restyle, recrop, relight, or change the set, wardrobe, faces, or
   composition. Locked-off camera, static the whole clip. Only the
   person on screen moves, in micro-movements: a natural blink rate, collarbone breathing, head
@@ -150,7 +150,7 @@ micro-gestures, micro-sounds and micro-movements in **SHOTS** and on **REACTIONS
 Once the user approves the clip prompts, one run per clip:
 
 ```
-node tools/generate-video.mjs \
+node tools/generate-video.mjs --model seedance-2.5 \
   --prompt-file <clip>.txt \
   --image <host-base>.png --image <guest-base>.png \
   --aspect 9:16 --duration <within the model's cap> \
@@ -159,7 +159,6 @@ node tools/generate-video.mjs \
 
 - `--image`: the base image of each character who speaks in that clip.
 - Sound stays on (no `--no-audio`); the audio policy rules out music.
-- **Always pass `--model seedance-2.5`**.
 - Check each clip silently with `ffprobe` (duration, streams, audio present); no frame pulls unless
   the user asks.
 
@@ -172,7 +171,7 @@ The clips carry no music and no on-screen product; both go in during the edit. T
   wanted (**caption-video**, **add-music**).
 - **Hand off to an editor:** **write-handoff** (Editor handoff).
 
-Record, index and R2 push: AGENTS.md (a final cut rendered here: **edit-video**, Export).
+Record, index and push: AGENTS.md (a final cut rendered here: **edit-video**, Export).
 
 ## Naming
 

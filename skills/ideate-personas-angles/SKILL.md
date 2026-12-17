@@ -1,6 +1,6 @@
 ---
 name: ideate-personas-angles
-description: Build and grow a product's personas (the specific people its ads target) and angles (the ways its ads sell to them). Seeds 3 of each during research and adds new ones on demand while making ads. Use when onboarding a product, when asked to create or expand personas or angles, or when an ad needs one that doesn't exist yet. Owns the definitions of a persona, an angle and the awareness stages.
+description: Build and grow a product's personas (the specific people its ads target) and angles (the ways its ads sell to them). Seeds 3 of each during research and adds new ones on demand while making ads. Use when onboarding a product, when asked to create or expand personas or angles, or when an ad needs one that doesn't exist yet. Owns the definitions of a persona, an angle, the awareness stages and the core drivers.
 ---
 
 # Ideate personas and angles
@@ -16,11 +16,14 @@ file's only table is its personas); the brand's formats go the same way in `inpu
 
 **Awareness stages:** unaware · problem-aware · solution-aware · product-aware · most-aware.
 
+**Core drivers** (why anyone buys): health · pleasure and comfort · avoiding fear and pain · looking good ·
+status · protecting loved ones · belonging · saving resources (money, time, effort) · living by their values.
+
 ## Personas
 
 One specific person an ad targets, grounded in `customers.md` and the market (`brand.md`), never "everyone".
 
-| name | age | gender | awareness stage | physical pain | emotional pain | desired outcome | objection | status |
+| name | age | gender | awareness stage | physical pain | emotional pain | desired outcome | core driver | objection | status |
 
 - **name** — 2–4 words naming who the person is, not just their problem or wish (`retired-woman`,
   `busy-parent-label-reader`; never `sensitive-skin` or `wants-younger-skin`)
@@ -30,6 +33,7 @@ One specific person an ad targets, grounded in `customers.md` and the market (`b
 - **physical pain** — third person ("leaks when she sneezes")
 - **emotional pain** — how it feels ("fears she'll embarrass herself in front of others")
 - **desired outcome** — life with the pain gone ("one less thing to worry about when she's out")
+- **core driver** — the one motive underneath it, from the list above
 - **objection** — what blocks belief in a fix ("am I at that age already?")
 
 New options differ in awareness stage, pain, or life situation.

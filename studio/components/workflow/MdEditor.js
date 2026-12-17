@@ -16,6 +16,7 @@ import { blockKind, inSections, mediaItems, parseDoc, serializeDoc, tableCells, 
 import { IcClock, IcGrip, IcPanelOpen, IcPause, IcPlay, IcSound, IcText } from '../icons.js';
 import Player from '../Player.js';
 import Markdown, { Inline } from './Markdown.js';
+import { SheetPills } from './Storyboard.js';
 import { Comments, Composer, openComments, useFileText } from './parts.js';
 import RichText from './rich.js';
 
@@ -104,11 +105,12 @@ const blankRow = (lines) => tableRow(Array(Math.max(...lines.map((l) => tableCel
 // lands at, until a take gives the real length: the voice (app/api/[ws]/[brand]/voice) is asked for 4 words a second
 // and reads about 3.3.
 const PACE = 3.3;
-const rowLabel = (r) => (r[0] || '').replace(/\*/g, '').trim();
+// A row's owner: its label, a hook's later rows ("Hook 1b") their hook's; a row with no label continues the one above.
+const rowLabel = (r) => (r[0] || '').replace(/\*/g, '').trim().replace(/^(hook\s*\d*)\s*[b-z]$/i, '$1');
+const endsSentence = (t) => /[.!?…:]["'»”)\]]*$/.test(t);
 function spoken(rows, hookAt) {
   const col = rows[0].findIndex((h) => /^line$/i.test(h.replace(/\*/g, '').trim()));
   if (col < 0) return null;
-  // A row with no label continues the line above it (one row per visual).
   let owner = '';
   const body = rows.map((r, i) => ({ r, i })).slice(1).filter((x) => !isRule(x.r)).map((x) => ({ ...x, owner: (owner = rowLabel(x.r) || owner) }));
   const isHook = (x) => /^hook/i.test(x.owner);
@@ -116,7 +118,9 @@ function spoken(rows, hookAt) {
   const hook = hooks[hookAt] || hooks[0];
   const said = body.filter((x) => !isHook(x) || x.owner === hook)
     .map((x) => ({ i: x.i, owner: x.owner, text: cellText(x.r[col]).replace(/[*_`]/g, '').replace(/\s+/g, ' ').trim() })).filter((x) => x.text);
-  const lines = said.reduce((ls, x, k) => (k && said[k - 1].owner === x.owner ? (ls[ls.length - 1] += ` ${x.text}`) : ls.push(x.text), ls), []);
+  // A row joins the line before it when they share an owner, or when that one, outside the hooks, ends mid-sentence.
+  const joins = (a, b) => a.owner === b.owner || (!/^hook/i.test(a.owner) && !/^hook/i.test(b.owner) && !endsSentence(a.text));
+  const lines = said.reduce((ls, x, k) => (k && joins(said[k - 1], x) ? (ls[ls.length - 1] += ` ${x.text}`) : ls.push(x.text), ls), []);
   // cells: [row, column] of each line voiced, in order
   return { ...measure(lines), cells: said.map((x) => [x.i, col]), hooks };
 }
@@ -165,21 +169,37 @@ function Pick({ value, options, onChange, label }) {
   );
 }
 
-// A numbered row label ("**Body 1**", "Hook 2"): [whole, marks, name, number].
-const NUMBERED = /^(\**)(.*?\S)\s+(\d+)\1$/;
-// Removes lines[r]; a row continuing it takes its label, else when the label is numbered, that name's later rows move
-// down one. Returns the label it had when that renumbered, or ''.
+// A numbered row label ("**Body 1**", "2", "Hook 2b"): { marks, name, k, sub } (sub: 0, or 1 for b, 2 for c… a hook's later rows).
+const NUMBERED = /^(\**)(?:(.*?\S)\s+)?(\d+)([b-z]?)\1$/;
+const parseLabel = (cell) => { const m = NUMBERED.exec(cell || ''); return m && { marks: m[1], name: m[2] || '', k: +m[3], sub: m[4] ? m[4].charCodeAt(0) - 97 : 0 }; };
+const showLabel = ({ marks, name, k, sub }) => `${marks}${name ? `${name} ` : ''}${k}${sub ? String.fromCharCode(97 + sub) : ''}${marks}`;
+const isHookLabel = (l) => /^hook$/i.test(l.name);
+// The rows from r on that count after label l move by d: by letter (a hook's later rows), else by number.
+function shiftLabels(lines, r, l, d, byLetter) {
+  for (let i = r; i < lines.length; i++) {
+    const x = parseLabel(tableCells(lines[i])[0]);
+    if (!x || x.name !== l.name || !(byLetter ? x.k === l.k && x.sub > l.sub : x.k > l.k)) continue;
+    lines[i] = setCell(lines[i], 0, 0, showLabel(byLetter ? { ...x, sub: x.sub + d } : { ...x, k: x.k + d }));
+  }
+}
+// The label for a row split off below one labeled `label` (the later ones move up one), or '' when it isn't numbered.
+function splitLabel(lines, r, label) {
+  const l = parseLabel(label);
+  if (!l) return '';
+  shiftLabels(lines, r + 1, l, 1, isHookLabel(l));
+  return showLabel(isHookLabel(l) ? { ...l, sub: l.sub + 1 } : { ...l, k: l.k + 1 });
+}
+// Removes lines[r]; a row continuing it takes its label, else when the label is numbered, the later rows move down
+// one. Returns the label it had when that renumbered, or ''.
 function removeRow(lines, r) {
-  const label = tableCells(lines[r] || '')[0] || '', m = NUMBERED.exec(label);
+  const label = tableCells(lines[r] || '')[0] || '', l = parseLabel(label);
   lines.splice(r, 1);
   if (label && lines[r]?.trim().startsWith('|') && !tableCells(lines[r])[0]) { lines[r] = setCell(lines[r], 0, 0, label); return ''; }
-  if (!m) return '';
-  const [, marks, name, k] = m;
-  for (let i = r; i < lines.length; i++) {
-    const x = NUMBERED.exec(tableCells(lines[i])[0] || '');
-    if (x && x[2] === name && +x[3] > +k) lines[i] = setCell(lines[i], 0, 0, `${marks}${name} ${+x[3] - 1}${marks}`);
-  }
-  return `${name} ${k}`;
+  if (!l) return '';
+  // A hook's own rows close up by letter; a hook left with none, or any other label, moves the later ones by number.
+  const byLetter = isHookLabel(l) && lines.some((x) => { const y = parseLabel(tableCells(x)[0]); return y && y.name === l.name && y.k === l.k; });
+  shiftLabels(lines, r, l, -1, byLetter);
+  return showLabel({ ...l, marks: '' });
 }
 const RENUMBERED = ', and the later ones moved down one. Update what cites their numbers.';
 // A table row's name: its label, else its line number.
@@ -384,12 +404,15 @@ function Spoken({ length, els, voice, timeVoice, hookAt, setHookAt }) {
   );
 }
 
-function Table({ b, widthsKey, colRe, focus, setFocus, open, change, done, comment, removed, voice, timeVoice, url, grip, zone, isSel, rowSel, rowsAt, pickRows }) {
+function Table({ b, widthsKey, colRe, pillsFor, focus, setFocus, open, change, done, comment, removed, voice, timeVoice, url, grip, zone, isSel, rowSel, rowsAt, pickRows }) {
   const [hover, setHover] = useState({ r: -1, c: -1, grip: false });
   const lines = b.src.split('\n');
   const rows = lines.map(tableCells);
   const n = Math.max(...rows.map((r) => r.length));
-  const cols = [...Array(n).keys()].filter((c) => !colRe || colRe.test((rows[0][c] || '').replace(/\*/g, '').trim()));
+  const head = (c) => (rows[0][c] || '').replace(/\*/g, '').trim();
+  const cols = [...Array(n).keys()].filter((c) => !colRe || colRe.test(head(c)));
+  // pillsFor(#): a shot row's sheets, under its What we see.
+  const num = rows[0].findIndex((_, c) => head(c) === '#'), seeCol = pillsFor && num >= 0 ? rows[0].findIndex((_, c) => /^what we see$/i.test(head(c))) : -1;
   const colKind = `col${b.id}`, rowKind = `row${b.id}`;
   const [widths, setWidths] = useState({});
   const wKey = `ad-production-kit-studio:cols:${widthsKey}:${lines[0]}`;
@@ -425,6 +448,7 @@ function Table({ b, widthsKey, colRe, focus, setFocus, open, change, done, comme
         {editing
           ? <RichText value={cellText(rows[r][c])} at={focus.at} start={focus.start} onChange={(v) => change(b.id, (src) => setCell(src, r, c, v))} onBlur={done} onEnter={r > 0 ? (before, after) => splitRow(r, c, before, after) : undefined} onEmptyDelete={r > 0 && c > 0 ? () => dropRow(r, c) : undefined} onMergeBack={r > 0 && c > 0 ? (text) => mergeRow(r, c, text) : undefined} offset={focus.offset} />
           : cellImage(rows[r][c]) ? <img className="mde__cell-img" src={url(cellImage(rows[r][c]))} alt="" loading="lazy" /> : <Inline text={rows[r][c]} />}
+        {!editing && r > 0 && c === seeCol && pillsFor(parseInt(rows[r][num], 10))}
         {r === 0 && <span className="mde__resize" onMouseDown={(e) => resize(e, name)} onDoubleClick={() => { const { [name]: _, ...rest } = widths; keep(rest); }} />}
       </Tag>
     );
@@ -464,14 +488,15 @@ function Table({ b, widthsKey, colRe, focus, setFocus, open, change, done, comme
   const [hookAt, setHookAt] = useState(0);
   const length = voice && spoken(rows, hookAt);
   // Enter in a body cell: the text after the cursor moves into the same column of a new row below, which takes the
-  // cursor. The new row has no label: it continues the same line (one row per visual).
+  // cursor. The new row takes the next label (splitLabel), and the later ones move up one.
   const splitRow = (r, c, before, after) => {
     after = after.trimStart();
     change(b.id, (src) => setCell(src, r, c, before.trimEnd()));
     document.activeElement?.blur(); // finishes this cell (its comment) before the new one opens
     change(b.id, (src) => {
       const l = src.split('\n');
-      l.splice(r + 1, 0, setCell(blankRow(l), 0, c, after));
+      const label = splitLabel(l, r, tableCells(l[r])[0]);
+      l.splice(r + 1, 0, setCell(setCell(blankRow(l), 0, 0, label), 0, c, after));
       return l.join('\n');
     }, true);
     setFocus({ id: b.id, r: r + 1, c, start: true });
@@ -589,6 +614,7 @@ export default function MdEditor({ ws, brand, ad, file, view, script, comments =
   const remote = useFileText(ws, brand, file.p, file.v);
   const folder = ad ? `outputs/${ad}` : 'inputs';
   const url = (path) => fileUrl(ws, brand, `${folder}/${path}`);
+  const pillsFor = view?.sheets && ((n) => view.sheets[n] && <SheetPills ws={ws} brand={brand} pills={view.sheets[n]} />);
   const api = editApi(ws, brand, ad);
   const [doc, setDoc] = useState(null);
   const [focus, setFocusState] = useState(null); // { id } a block, { id, r, c } a table cell
@@ -993,7 +1019,7 @@ export default function MdEditor({ ws, brand, ad, file, view, script, comments =
             <div key={b.id} data-id={b.id} className="mde__block" {...zone('block', b.id, 'y', moveBlock)} data-sel={isSel('block', b.id) || chosen.includes(b.id) || undefined}>
               {kind !== 'table' && grip({ kind: 'block', from: b.id })}
               {kind === 'media' ? <Media items={mediaItems(b.src)} url={url} />
-                : kind === 'table' ? <Table b={b} widthsKey={`${ws}/${brand}/${ad || folder}/${file.name}`} colRe={colRe} focus={focus} setFocus={setFocus} open={open} change={change} done={done} comment={(text, quote) => commentApi({ comment: { file: file.name, quote, text } })} removed={removed} voice={voice} timeVoice={timeVoice} url={url} grip={grip} zone={zone} isSel={isSel} rowSel={rowSel} rowsAt={rowsAt} pickRows={pickRows} />
+                : kind === 'table' ? <Table b={b} widthsKey={`${ws}/${brand}/${ad || folder}/${file.name}`} colRe={colRe} pillsFor={pillsFor} focus={focus} setFocus={setFocus} open={open} change={change} done={done} comment={(text, quote) => commentApi({ comment: { file: file.name, quote, text } })} removed={removed} voice={voice} timeVoice={timeVoice} url={url} grip={grip} zone={zone} isSel={isSel} rowSel={rowSel} rowsAt={rowsAt} pickRows={pickRows} />
                 : focus?.id === b.id ? (
                   kind === 'comment' || kind === 'code' ? <Area value={b.src} same={(x, y) => x.trim() === y.trim()} onChange={(v) => change(b.id, () => v)} onDone={done} />
                     : pick && LABELED.test(b.src) ? <TitledEdit b={b} focus={focus} change={change} done={done} split={(before, after) => splitBlock(b.id, before, after)} join={(text) => joinTitled(b.id, text)} untitle={(text) => reTitle(b.id, text, { start: true })} />

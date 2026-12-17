@@ -79,7 +79,9 @@ and nav buttons. A dashed border means empty or a draft.
   floating a little past its edges); a labeled line edits as its title and its text; only comments edit as raw text. Grips (`--faint`) sit in a margin outside the content and show on hover: left of a block; for a table, the
   hovered column's in a strip above the header, the hovered row's in a left gutter. Table columns fit their
   content, wrapping at 20rem (40rem in a two-column table; the row label 5–9rem) until a header's right edge is dragged (a 2px `--line-strong` line on hover,
-  `col-resize` cursor; a double click resets), and a wider table scrolls sideways.
+  `col-resize` cursor; a double click resets), and a wider table scrolls sideways. A shot table's What we see cell ends with
+  its sheets (the SHEETS table's Lines) as pill marks: a picked one previews on hover and opens in the viewer on click; one
+  not picked yet is muted (no fill, a `--line` hairline).
   A 2px `--fg` line marks where a drag drops; hovering a grip shades its row or column. A clicked grip selects its block, row or column (`--fill`; a drag across rows or Shift+click selects several) and opens a
   floating menu (`--shadow-float`), Delete last under a hairline. A script table ends with its word count and spoken time
   (estimated, or the voice take's own length once there is one), each after a muted icon; the hook in that sentence is
@@ -121,9 +123,22 @@ and nav buttons. A dashed border means empty or a draft.
   to block edges (with Shift, as the playhead does, always to the nearest); a comment on a stretch draws a
   thin line along it through its dot. The ruler is the timeline's only head row, pinned on top as the tracks scroll under it.
 - **Image card** `ImageCard` (every generated image or video a step shows: drafts, finals, sheets, looks, generations): a storyboard frame's
-  card in a grid: its name ("V8 · Piel de bebe", the file name on hover) with a trash icon in the top right corner (Delete, on a draft or generation),
+  card in a grid, newest first (left to right, then down): its name ("V8 · Piel de bebe", the file name on hover) with a trash icon in the top right corner (Delete, on a draft or generation) and, where one is picked from several
+  (a subject's sheet takes, a clip's takes), Approve at its foot, full width where a plan card has Generate (pressed: Approved, and the card gets a 2px `--fg` ring),
   the picture at its own ratio (click opens the viewer; a video plays in place), the step's actions as mini buttons (a render's Approve, or the pressed Approved that moves it back to Drafts),
-  then what it shows (a line's scene), the generation details (model, settings, prompt, references), always open, and its comments.
+  then what it shows (a line's scene), the generation details, always open (model, provider and cost, settings, the resolution with the file's pixel
+  size; References with their count as the value, then each, opening in the viewer; Prompt with its length as the value, then its first four lines
+  fading out over a Show all text button that opens all of it in place (no inner scroll), Show less once open; when it was made, last), and its comments. Nothing on a card opens a new page.
+- **Line card** `LineCard` (a song's line, a drama's clip): a column of stacked cards, each sweeping only while its own render runs. The scene: pill marks (Line 5 or Lines 5–6, then its length and span, 4.3 s (0:19.0–0:23.3), from a drama's CLIPS table) and its lines. The video, titled Clip 05 with its take tabs (Draft, Take 1…) beside the name: an Image card, else a Plan card. The still (images made for it, each on the first card that uses it; Still 1, 2… tabs beside the name): an Image card, one being made a 9:16 Generating… box (or why it failed), its reference thumbnail spinning too.
+- **Plan card** `PlanCard` (a generation not run yet): "Not generated" by its name, the step's info, everything it would send (open), then Generate last, full width. While its tool runs, Generating… with a spinner in its place (and by its Draft chip); after a failed run, why, in `--muted` above Generate.
+- **Sheets checklist** `Sheets` (the Sheets step): an eyebrow per kind (Characters, Settings, Props, then Other for
+  files no subject claims), each subject its name in `--fg` with a badge (Pending, To pick, Picked), its lines ("Lines 1–9, 12" with a Show text button
+  that lists each line's number and text), details and voice in a line each, then its image cards, the picked one first. Its contents float bottom right (`Toc`).
+- **Step cost** `.flow-cost`: atop a step's panel, in `--muted` `--text-xs`, what its generations billed so far ("$0.48 spent on this step so far"), from their sidecars' cost.
+- **Contents** `Toc` (a long checklist step's "on this page"): fixed bottom right, 220px, `--bg` with `--shadow-float`;
+  a header (title, a `--muted` note like "13/14 picked", an arrow) folds it to just that header, remembered. Under it each
+  group's eyebrow and its items: a mark (check: done; small dot: to do; hollow ring: empty) and the name; a click
+  scrolls to it, and the one in view sits on `--fill` in `--fg`.
 - **Check box** `.check`: 18px, `--fill` with a hairline, `--radius-sm`; ticked, a `--fg` fill with a dark tick.
 - **Thread** `.ft-thread`: chat messages, `--radius` with the tail corner `--radius-sm`: the AI and the agent on the
   left on `--bg-subtle`, the user on the right on `--fill-strong`; a `--faint` Comment link beside the latest.
@@ -152,7 +167,9 @@ and nav buttons. A dashed border means empty or a draft.
 - **Editing by hand** (the editor): the frame's tools sit under it, centered, icons in one segmented track with
   their keys in the tooltips: the two modes (Select, Comment with its open count), a hairline, the guides button. A shape's
   settings open on Shape, four tiles each drawing a kind (Rectangle, Rounded, Pill, Circle), and add Fill (in Style) and W and H (in Layout). The versions (V1, V2, …, when there are several) sit in a row in the preview's top left corner, stacking into a column (scrolling when there are more than fit) when the row would reach the frame. An error floats at the top center as a dismissable pill. The mode switches what the frame does. **Select**: a click on the frame
-  picks the top clip there and opens its inspector.
+  picks the top clip there and opens its inspector; Shift or ⌘ click picks several, and a box dragged from nothing (or from a
+  clip filling the frame) picks every clip it touches (a dashed white box, as a comment's spot). Each picked clip is outlined;
+  dragging any moves them all, and the arrows move them a pixel (Shift: ten) until something is picked on the timeline.
   **Comment**: the frame marks spots, written in the comments panel. Picking a clip or a comment anywhere switches to
   its mode (V and C too). A click on nothing lets go of the picked block; Shift or ⌘ click picks several, as does a box dragged from an empty spot of the lanes (a faint `--fg` fill, hairline edge; held near the timeline's edge it scrolls that way; letting go opens their settings over it); their settings show only what all of them have, "Mixed" (as a placeholder) where their values differ, and a change goes to all of them. A video block shows its frames and an image block its picture, repeated along it, each under a name bar. A click picks a timeline block (a dark ring); its
   middle drags to move (onto another track's row, which tints, or the ruler's for a new top track; a video or sound in a run of touching clips, along its own track, carries its whole stretch of the edit, every track's layers over it, to the cut nearest the pointer, marked by a 2px `--fg` line, so lines swap places), its edges to trim (never over another clip on its track: it lands in the nearest free stretch; trimming a video or sound in a sequence moves what follows), snapping to block edges and the playhead; a picked clip is outlined on the frame and drags there
@@ -170,14 +187,18 @@ and nav buttons. A dashed border means empty or a draft.
 - **Media** `.lib` (the side panel's tabs, the inspector's Replace): **In use** lists each file on the timeline, its
   picture then its name over a pill per moment it plays (a click goes there and picks that clip). **Library** (the
   brand's) and **Shared** (music, sound effects) are a search field, kind chips when there are several kinds (All ·
-  Videos · Images · Sounds), then pictures as a grid of thumbnails (a video's length in a corner; the pointer across a video scrubs its frames, as on the Media page: `Thumb.js`) and sounds as rows (a
-  round play button to listen, one at a time; the name; the length), the first 60 found. A click adds the file at the
-  playhead, picked: on the first track of its kind free there, else a new one above the pictures (sounds: at the
-  bottom), never running past the edit's end; with one picture or sound picked, hovering one of the same kind shows a
-  Replace pill that puts it in the clip's place, keeping its spot, length and look. **Replace** `.insp__swap` (under
+  Videos · Images · Music · Sound effects), then pictures as a grid of thumbnails (a video's length in a corner; the pointer across a video scrubs its frames, as on the Media page: `Thumb.js`) and sounds as rows, each a small player (a
+  pill holding a round play button, one sound at a time, the length (in tenths of a second under 10 s) and the waveform,
+  its played part in `--fg` with a 1px playhead, a click playing from there; under it the name over a `--muted` line, a song's genre and mood or an
+  effect's sound), the first 60 found. A
+  click on a sound's name opens it and plays it: its original file name and its analysis but the moment-by-moment parts,
+  then Add at playhead (and Replace). A picture's click, or Add, puts the file at the playhead, picked: on the first track of its kind free there, else a new one above the pictures (sounds: at the
+  bottom), never running past the edit's end; with one picture or sound picked, a picture of the same kind shows a
+  Replace pill on hover (an open sound, a Replace button) that puts it in the clip's place, keeping its spot, length and look. **Replace** `.insp__swap` (under
   a picture's or sound's Media) opens the brand's library the same way in place, where a click replaces.
 - **Source strip** `.trim` (a media clip's inspector, under Media): its whole source as two strips (frames, waveform), and the
   part it plays as a dark-edged selection over both to drag (edges, or the middle to slide); letting go saves and plays the new cut.
+  Like the timeline, it zooms (pinch or ⌘-scroll, then scrolls sideways) and skims: the picture shows the frame under the pointer, under a faint line.
 - **Notice** `.notice`: a `--fill` box in a side panel, for something to act on (an unnamed person to name).
 - **Toast** `.toast`: near-black, bottom center, slides up 6px.
 - **Focus**: always visible, never a ring outside the thing: its own edge darkens to `--muted` (a field's border; else a 1px `--focus-ring` where its border sits).
@@ -186,7 +207,9 @@ and nav buttons. A dashed border means empty or a draft.
 
 Only to show a change of state; nothing animates on page load. Ease-out (`--ease-out`): `--dur`
 150ms for color, shadow and hover reveals, `--dur-press` 120ms for presses, `--dur-enter` 180ms for
-a panel or toast appearing and the media zoom. Animate transform and opacity, never `all`.
+a panel or toast appearing and the media zoom. Animate transform and opacity, never `all`. The only loops show work
+under way: a spinner, and `Sweep` on a card with a take or still rendering (2px `--muted-emphasis` dashes running round
+its edge, a lap every 12 s; it stops when the file lands, so a card waiting for the user is still).
 Everything stops under reduced motion.
 
 ## Do's and Don'ts

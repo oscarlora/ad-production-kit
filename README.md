@@ -24,6 +24,7 @@ Built on what I ([@oscarlorak](https://x.com/oscarlorak)) learned making ads for
 - **Song video ads:** animated characters singing a relatable story while selling your product.
 - **Animated video ads:** animated characters speaking or acting out your script, in Pixar,
   claymation or any animation style.
+- **Narrated drama video ads:** a storyteller narrates a woman's story while realistic AI actors act it out.
 - **Slides video ads:** a narrated explainer, one illustrated slide per line.
 - **Motion graphics videos:** animated shapes, characters and text drawn in code; free to revise.
 - **Text Over B-Roll videos:** text cards over B-roll, stock or someone staring at the camera, set to music.
@@ -41,7 +42,7 @@ Everything runs through your agent: say what you want in plain words.
    the brand, each product, its customers (personas) and why they buy (angles), the competitors, and
    the brand's look.
 2. **Concept:** *"Make an image ad for Acme"* — or a script, or a podcast, song, animated,
-   slides, motion graphics or text over B-roll video ad, or *"make one like this"* with an ad to replicate. The agent offers 3 different
+   narrated drama, slides, motion graphics or text over B-roll video ad, or *"make one like this"* with an ad to replicate. The agent offers 3 different
    concepts (persona, angle, hook); you pick one.
 3. **Write:** hooks, script and on-screen copy.
 4. **Make:** the design or storyboard, then images, voices, music and video clips. You see and
@@ -51,7 +52,7 @@ Everything runs through your agent: say what you want in plain words.
    A creator's footage is first checked against the script. A finished talking-head edit can be recut into shorter ads from the same footage.
 6. **Review and upload:** *"Open the studio"* — the local web app: **Board** (review ads),
    **Media** (search the library), **Swipe** (ads to replicate), **Workflow** (each ad's progress, its brief to edit live, and its edit), **Pages** (the brand's research to read). Approved ads are uploaded to
-   Google Drive, Notion, or anywhere you set up (e.g. Dropbox). *"Share Acme's ads"* gives
+   Google Drive, Notion, Air, or anywhere you set up (e.g. Dropbox). *"Share Acme's ads"* gives
    one review link for the brand: every approved ad, each version and why it was made; they download them and
    comment on a spot or a moment, and their comments reach the agent like yours. Anything you or a client want
    remembered goes into the brand's memory, so the next ads follow it.
@@ -129,7 +130,7 @@ then follow [`skills/set-up-adpk/SKILL.md`](skills/set-up-adpk/SKILL.md) in the 
 - `tools/` — the scripts the agent runs (each has `--help`)
 - `studio/` — the local web app
 - `desktop/` — the Mac app: Studio and the agent chat in one window
-- `workspaces/` — your brands, never committed; local, or synced to the workspace's R2 bucket
+- `workspaces/` — your brands, never committed; local, or synced to the brand's store (its Playbook, or the workspace's R2 bucket)
 
 ## License
 

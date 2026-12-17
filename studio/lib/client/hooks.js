@@ -1,5 +1,5 @@
 'use client';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { apiBase, getJson } from './api.js';
 import { columnsFor } from './masonry.js';
 
@@ -66,6 +66,34 @@ export function useBrandData(ws, brand, kind) {
 }
 
 // A key pressed in a text field or select, which keeps it.
+// Zoom on a strip of time: scroller's content is (its width - lead()) × zoom wide, lead() a fixed column at its left.
+// Pinch or ⌘-scroll zooms on the pointer, zoomBy(k, time, x) on time at x (px into the view); either keeps that time
+// under x. Zoom 1 fits dur in the view, max() is the closest. → [zoom, zoomBy].
+export function useZoom(scroller, { dur, max, lead = () => 0, initial = 1 }) {
+  const [zoom, setZoom] = useState(initial);
+  const keep = useRef(null), now = useRef({});
+  now.current = { zoom, dur, max, lead };
+  const width = () => scroller.current.clientWidth - now.current.lead();
+  const zoomBy = (k, time, x) => { keep.current = { time, x }; setZoom(Math.min(Math.max(1, now.current.max()), Math.max(1, now.current.zoom * k))); };
+  useLayoutEffect(() => {
+    const k = keep.current;
+    keep.current = null;
+    if (k && scroller.current) scroller.current.scrollLeft = (k.time / now.current.dur) * width() * zoom - k.x;
+  }, [zoom]); // eslint-disable-line react-hooks/exhaustive-deps -- runs once per zoom step
+  useEffect(() => {
+    const el = scroller.current;
+    const onWheel = (e) => { // a pinch arrives as a ctrl-wheel
+      if (!e.ctrlKey && !e.metaKey) return;
+      e.preventDefault();
+      const x = e.clientX - el.getBoundingClientRect().left - now.current.lead(), { zoom: z, dur: d } = now.current;
+      zoomBy(Math.exp(-e.deltaY * 0.01), ((el.scrollLeft + x) / (width() * z)) * d, x);
+    };
+    el.addEventListener('wheel', onWheel, { passive: false });
+    return () => el.removeEventListener('wheel', onWheel);
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps -- reads the current values through refs
+  return [zoom, zoomBy];
+}
+
 export const isTyping = (e) => !!e.target?.closest?.('input, textarea, select, [contenteditable]');
 
 // Undo / redo (⌘Z / ⌘⇧Z; Ctrl+Z / Ctrl+Shift+Z or Ctrl+Y) of the changes made in the last place the user changed

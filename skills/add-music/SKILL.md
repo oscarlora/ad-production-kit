@@ -10,7 +10,8 @@ loudness. This skill owns the track and the taste.
 
 ## Sourcing
 
-- **You pick it**: libraries first (**search-media**), generate when nothing fits.
+- **You pick it**: libraries first (**search-media**, then pixabay.com/music, each pick opened in the browser for
+  the user to hear), generate when nothing fits.
 - **User-supplied, copyright-free, or generated only.** Never rip a commercial or trending track.
   If the user names one, ask for their licensed file or offer alternatives in the same vibe.
 - **Store it findable.** A track the brand will reuse goes into the brand's media library

@@ -11,7 +11,7 @@ import { basename, join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { catalogPaths, mergeRecord, parseArgs, inferWorkspace, loadEnv, readRecord, typeOf, usage } from './lib/catalog.mjs';
+import { catalogPaths, mergeRecord, parseArgs, inferWorkspace, loadEnv, readRecord, readUploads, typeOf, usage } from './lib/catalog.mjs';
 import { planAndProbe } from './lib/media-probe.mjs';
 import { analyzeMany } from './analyze-media.mjs';
 import { embedAll } from './embed-media.mjs';
@@ -32,7 +32,8 @@ const HELP = `catalog-media.mjs — media to searchable library: pull → probe 
     --generated  the files were made by ADPK (else: the link each was pulled from, or an upload)
     --swipe      the files are ads or content to replicate (Studio's Swipe page; search-media --swipe)
     --tags       comma-separated tags for the new files (Studio's search finds them)
-    --board      a brand with Playbook: the board, under its root ("/…": from the top level), the new files' originals go to (default ADPK); each
+    --board      a brand with Playbook: the board, under its root ("/…": from the top level), the new files' originals go to (default:
+                 with --generated, uploads.json playbook.generated.<image|video|audio>, else ADPK); each
                  asset gets the file's description and tags. Files pulled from playbook:<board> stay where they are
     --max-gb     a Drive folder: pull about this many GB per run (run again for the rest; disk stays light)
     --jobs       videos probed at once (default 2, 1 on a light computer)
@@ -85,8 +86,9 @@ try {
     newIds = manifest.filter((m) => !m.existing).map((m) => m.id);
     const tags = a.tags ? String(a.tags).split(',').map((t) => t.trim()).filter(Boolean) : null;
     for (const id of newIds) {
-      const url = readRecord(paths, id)?.source?.url || '';
-      const playbook = pb && (url.startsWith('playbook:') ? { token: url.slice(9), adopted: true } : { board: a.board || 'ADPK' });
+      const rec = readRecord(paths, id), url = rec?.source?.url || '';
+      const board = a.board || (a.generated && readUploads(brand).playbook?.generated?.[rec?.file?.type]) || 'ADPK';
+      const playbook = pb && (url.startsWith('playbook:') ? { token: url.slice(9), adopted: true } : { board });
       if (a.swipe || tags || playbook) mergeRecord(paths, { id, ...(a.swipe && { swipe: true }), ...(tags && { tags }), ...(playbook && { playbook }) });
     }
     for (const w of new Set(manifest.flatMap((m) => m.warnings || []))) console.error('WARN: ' + w);
@@ -133,7 +135,7 @@ async function finish(res) {
   const newVideos = [...new Set([...newIds, ...res.done.map((d) => d.id)])].map((id) => readRecord(paths, id)?.file?.name).filter((f) => f && typeOf(f) === 'video').map((f) => join(media, f));
   if (newVideos.length && !syncStoreFor(brand)) { node('edit-video.mjs', ['previews', ...newVideos]); took('preview copies'); }
   if (pb) {
-    const s = await syncToPlaybook(paths);
+    const s = await syncToPlaybook(paths, { ids: [...newIds, ...res.done.map((d) => d.id)] }); // only this run's files: a bulk upload calls syncToPlaybook itself
     console.log(`Playbook: ${s.uploaded} uploaded · ${s.updated} descriptions written${s.failed.length ? ` · ${s.failed.length} failed (re-run to retry):\n  ${s.failed.join('\n  ')}` : ''}`);
     took('playbook');
   }

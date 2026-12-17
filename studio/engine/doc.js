@@ -118,9 +118,11 @@ export function mapTimes(doc, f, skip = new Set()) {
 // override the base's; the base's output is dropped. Each clip carries ORIGIN: [own?, track, clip] (indices in the file it comes from).
 export const ORIGIN = Symbol('origin');
 const BED = Symbol('bed');
-// A sound bed: audio that opens the edit and runs on (music from 0, not an opening whoosh), kept whole when the
-// edit is rearranged.
-export const isBed = (c) => !c.lines && (c.at ?? 0) <= 1e-3 && (endOf(c) ?? Infinity) > 5 &&
+// A speaker's track, by name: its takes are never a sound bed.
+export const isVoice = (tr) => /voice|dialog|\bvo\b/i.test(tr?.name || '');
+// A sound bed: audio that opens the edit and runs on (music from 0, not an opening whoosh, nor a voice take on its
+// track tr), kept whole when the edit is rearranged.
+export const isBed = (c, tr) => !isVoice(tr) && !c.lines && (c.at ?? 0) <= 1e-3 && (endOf(c) ?? Infinity) > 5 &&
   (c.type === 'audio' || /\.(mp3|m4a|wav|aac|ogg|flac)$/i.test(c.src || ''));
 // Where a version joins its base: [the base time its body starts at, the version's own length before it].
 export function joint(raw, base) {
@@ -179,10 +181,10 @@ const cutKeys = (v, a, b) => {
   return k.length ? k : val(v, a); // every key cut: hold the value it had there
 };
 const cutValues = (o, a, b) => eachKeyed(o, (h, k, v) => { h[k] = cutKeys(v, a, b); });
-// A sound bed runs alone on its track; a voice track's first take (from 0, past 5 s) is not one.
 // Not heard: a clip muted, on a muted track, or turned all the way down (silent B-roll).
 export const silent = (tr, c) => !!(tr.mute || c.mute || (typeof c.volume === 'number' && c.volume <= -60));
-export const bedOn = (tr, c) => isBed(c) && (tr.clips || []).length === 1;
+// A sound bed runs alone on its track.
+export const bedOn = (tr, c) => isBed(c, tr) && (tr.clips || []).length === 1;
 // Remove [a, b] from every track of a document (times to the millisecond, so cut edges meet exactly).
 export function cutDoc(doc, a, b) {
   const d = b - a, shift = (t) => (t >= b ? r3(t - d) : t > a ? a : t);

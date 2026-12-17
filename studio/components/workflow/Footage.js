@@ -48,7 +48,7 @@ function Scene({ ws, brand, row, comments, onComment, onDecide }) {
   const c = row.clip ? row.checks : { line: none, action: none, framing: none, audio: row.line ? none : null };
   const checks = [
     row.line && { key: 'line', name: 'Line', asked: <span className="ft-line">“<Inline text={row.line} />”</span>, okText: 'Said as written.' },
-    row.action && { key: 'action', name: 'Action', asked: <Inline text={row.action} />, okText: 'Done as asked.' },
+    row.action && { key: 'action', name: 'Direction', asked: <Inline text={row.action} />, okText: 'Done as asked.' },
     { key: 'framing', name: 'Framing', asked: 'Face and product inside the 4:5 crop, above the Reels buttons; label readable.', okText: 'In the safe area.' },
     { key: 'audio', name: 'Audio', asked: 'Clear voice, easy to understand.', okText: 'Clear.' },
     c.file && { key: 'file', name: 'File name', asked: `File named “${row.scene}”.`, okText: 'Named right.' },

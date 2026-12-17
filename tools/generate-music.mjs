@@ -4,6 +4,7 @@
 
 import { readFile, writeFile } from 'node:fs/promises';
 import { basename, extname } from 'node:path';
+import { parseDoc, sectionTable } from '../studio/lib/markdown.js';
 import { die, ffprobeJson, have, parseArgs, usage } from './lib/catalog.mjs';
 import {
   envHelp, errorText, runHelp, runOpts, runProviders, saveResults, sunraJob, times, userError, workspaceKeys, writeSidecars,
@@ -37,10 +38,8 @@ ${envHelp()}`;
 
 // An ad .md's LYRICS table as Suno lyrics: a [Part] tag where the Part column changes, then each Line.
 function lyricsFromMd(md) {
-  const rows = (md.split(/^#+\s*lyrics\b.*$/im)[1] || '').split(/^#/m)[0].split('\n')
-    .filter((l) => /^\s*\|/.test(l)).map((l) => l.trim().replace(/^\||\|$/g, '').split('|').map((c) => c.trim()));
-  const [head, , ...body] = rows;
-  const col = (re) => head?.findIndex((h) => re.test(h)) ?? -1;
+  const { head, rows: body } = sectionTable(parseDoc(md).blocks, /^lyrics\b/i);
+  const col = (re) => head.findIndex((h) => re.test(h));
   const part = col(/^part$/i), line = col(/^line$/i);
   if (line < 0) die('the .md has no LYRICS table with a Line column');
   let last = null;
@@ -82,7 +81,7 @@ async function main() {
     if (!clipUrl(c)) throw new Error(`sunra's Suno clip has no audio URL: ${JSON.stringify(c).slice(0, 300)}`);
     return clipUrl(c);
   }));
-  const { results, provider } = await runProviders({ entry: { name: `suno-${model}`, sunra: true }, provider: args.provider, ws: W, sunra });
+  const { results, provider } = await runProviders({ entry: { name: `suno-${model}`, sunra: true }, provider: args.provider, ws: W, out: args.out, sunra });
   const saved = await saveResults(results, args.out, { fallbackExt: 'mp3' });
   if (lyricsMd) await writeFile(`${args.out}.lyrics.txt`, `${lyrics}\n`);
   if (have('ffprobe')) for (const file of saved) {

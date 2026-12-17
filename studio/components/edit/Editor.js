@@ -558,7 +558,7 @@ export default function Editor({ ws, brand, ad, edit }) {
     retime: (mode, by) => changeOne((d, ref) => { ops.retime(d, ref, mode, by, lenOf(picked)); }),
   };
 
-  // Space plays, arrows step a frame (with Shift, a second); N writes a comment, ↑ / ↓ move between comments, A approves
+  // Space plays, arrows step a frame (with Shift, a second), or move the clips picked on the frame a pixel (Shift: ten); N writes a comment, ↑ / ↓ move between comments, A approves
   // the picked one and W watches its change. Editing: S splits at the playhead, ⌫ deletes the picked clip
   // (Shift: and its time), ⌘D duplicates the picked, ⌘C / ⌘X / ⌘V copy, cut and paste them (at the playhead), ⌘A picks every clip, [ and ] bring its start or end to the playhead, , and . nudge it a frame
   // (Shift: ten), Esc lets go of it. V and C switch
@@ -586,6 +586,7 @@ export default function Editor({ ws, brand, ad, edit }) {
       if (k === 'v') setMode('edit');
       if (k === 'c') setMode('comment');
       if (k === 'n') { e.preventDefault(); pause(); toComment(); }
+      if (e.key.startsWith('Arrow') && frameKeys.current && picked && mode === 'edit') { e.preventDefault(); return nudge(e.key, e.shiftKey ? 10 : 1); }
       if ((e.key === 'ArrowUp' || e.key === 'ArrowDown') && pending.length) {
         e.preventDefault();
         const byTime = [...pending].sort((a, b) => a.t - b.t), i = byTime.indexOf(n);
@@ -608,55 +609,90 @@ export default function Editor({ ws, brand, ad, edit }) {
     const r = stageRef.current.getBoundingClientRect();
     return [Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)), Math.min(1, Math.max(0, (e.clientY - r.top) / r.height))];
   };
-  // Commenting, a click or drag on the frame marks a spot for a comment. Editing, it picks the top clip drawn there
-  // (nothing: lets go), and a drag moves that clip: its center snaps to the frame's and to the other clips' on
-  // screen, a guide line showing each.
+  // Commenting, a click or drag on the frame marks a spot for a comment. Editing, a click picks the top clip drawn there
+  // (Shift or ⌘: one more, or one fewer), a drag from nothing draws a box picking every clip it touches, and a drag on a
+  // clip moves it with the others picked (Option: copies of them move): the pressed one's center snaps to the frame's
+  // and to the other clips' on screen, a guide line showing each.
   const [guides, setGuides] = useState(null); // [x, y] the drag is snapped to (frame px), null where it isn't
-  const moving = useRef(null); // { from (the documents when the drag began), key, d (the draft), raw (the clip in it), p0, x0, y0, xs, ys (what it snaps to), moved }
+  const [lasso, setLasso] = useState(null); // the box being dragged on the frame: { from, box, add }
+  const frameKeys = useRef(false); // the clips were picked on the frame: arrows move them
+  // { from (the documents when the drag began), docs (their drafts), items ({ key, raw (the clip in its draft), x0, y0 }), lead (the pressed one's), p0, xs, ys (what it snaps to), moved, copy }
+  const moving = useRef(null);
+  const placed = (k) => k.type !== 'custom' && k.type !== 'audio' && typeof (k.x ?? 0) === 'number' && typeof (k.y ?? 0) === 'number'; // not placed by its layer, or keyframed
+  const nudge = (key, by) => {
+    const [dx, dy] = { ArrowLeft: [-by, 0], ArrowRight: [by, 0], ArrowUp: [0, -by], ArrowDown: [0, by] }[key], done = new Set();
+    changePicked((d, ref) => {
+      const raw = d.tracks[ref[0]].clips[ref[1]];
+      if (done.has(raw) || !placed(raw)) return;
+      done.add(raw);
+      raw.x = Math.round((raw.x ?? W / 2) + dx);
+      raw.y = Math.round((raw.y ?? H / 2) + dy);
+    });
+  };
   const onPointerDown = (e) => {
     if (!doc || e.button !== 0) return;
     pause();
     e.currentTarget.setPointerCapture(e.pointerId);
-    const [x, y] = at(e), now = live.current.t;
+    const [x, y] = at(e), now = live.current.t, add = e.shiftKey || e.metaKey;
     if (mode === 'comment') { setFocus(null); setRange(null); setDraft({ t: now, from: [x, y], box: [x, y, 0, 0] }); return; }
     // inside a clip's corners: on the same side of all four edges
     const inside = (q) => { const s = q.map(([ax, ay], i) => { const [bx, by] = q[(i + 1) % 4]; return (bx - ax) * (y - ay) - (by - ay) * (x - ax) >= 0; }); return s.every((v) => v === s[0]); };
     const c = cur && clips.find((k) => k.id === boxes.findLast(([, q]) => inside(q))?.[0]);
-    pressed.current = c ? { x: e.clientX, y: e.clientY } : null;
-    if (!c) return setSel(null);
-    const li = c.lines ? c.lines.findIndex((l) => now >= l.at && now < l.end) : -1;
-    const add = e.shiftKey || e.metaKey;
-    select(c, li < 0 ? null : li, add);
-    if (add) return;
-    if (c.type === 'custom' || typeof (c.x ?? 0) !== 'number' || typeof (c.y ?? 0) !== 'number') return; // placed by its layer, or keyframed
-    const tg = target(c), d = copyOf(tg.key), others = clips.filter((k) => k !== c && k.type !== 'audio' && now >= k.at && now < k.end);
+    frameKeys.current = true;
+    pressed.current = c && !add ? { x: e.clientX, y: e.clientY } : null;
+    const li = c?.lines ? c.lines.findIndex((l) => now >= l.at && now < l.end) : -1, one = li < 0 ? null : li;
+    const inPicks = !!c && picks.some((p) => p.c.id === c.id);
+    // Nothing there, or a clip filling the frame (a background) not picked yet: a drag draws the box (a click picks that clip).
+    if (!c || (fills(c.id) && !inPicks && !add)) { if (!add) setSel(null); setLasso({ from: [x, y], box: [x, y, 0, 0], add, under: c && { c, one } }); return; }
+    if (add) return select(c, one, true);
+    if (!inPicks) select(c, one);
+    else if (picks.length > 1) pressed.current.only = () => select(c, one); // a click without a drag picks it alone
+    const group = (inPicks ? [...new Set(picks.map((p) => p.c))] : [c]).filter(placed);
+    if (!group.includes(c)) return;
+    const docs = {}, items = group.map((k) => { const tg = target(k), d = (docs[tg.key] ||= copyOf(tg.key)); return { key: tg.key, raw: d.tracks[tg.ref[0]].clips[tg.ref[1]], x0: k.x ?? W / 2, y0: k.y ?? H / 2 }; });
+    const others = clips.filter((k) => !group.includes(k) && k.type !== 'audio' && now >= k.at && now < k.end);
     const stops = (k, mid) => [mid, ...others.map((o) => o[k]).filter((v) => typeof v === 'number')];
-    moving.current = { from: cur, key: tg.key, ref: tg.ref, d, raw: d.tracks[tg.ref[0]].clips[tg.ref[1]], p0: [x, y], x0: c.x ?? W / 2, y0: c.y ?? H / 2, xs: stops('x', W / 2), ys: stops('y', H / 2) };
+    moving.current = { from: cur, docs, items, lead: items[group.indexOf(c)], alt: e.altKey, p0: [x, y], xs: stops('x', W / 2), ys: stops('y', H / 2) };
   };
+  const fills = (id) => { const q = boxes.findLast(([b]) => b === id)?.[1], xs = q?.map((v) => v[0]) || [], ys = q?.map((v) => v[1]) || []; return !!q && Math.min(...xs) <= 0.001 && Math.max(...xs) >= 0.999 && Math.min(...ys) <= 0.001 && Math.max(...ys) >= 0.999; };
+  const refIn = (d, raw) => { const ti = d.tracks.findIndex((tr) => tr.clips?.includes(raw)); return [ti, d.tracks[ti].clips.indexOf(raw)]; };
   const onPointerMove = (e) => {
     if (!e.currentTarget.hasPointerCapture(e.pointerId)) return;
     const [x1, y1] = at(e), m = moving.current;
+    const boxed = (d) => d && { ...d, box: [Math.min(d.from[0], x1), Math.min(d.from[1], y1), Math.abs(x1 - d.from[0]), Math.abs(y1 - d.from[1])] };
+    if (lasso) return setLasso(boxed);
     if (m) {
       if (!m.moved && Math.hypot(x1 - m.p0[0], y1 - m.p0[1]) < 0.01) return;
-      if (!m.moved && e.altKey) { m.copy = ops.copyAbove(m.d, m.ref); m.raw = ops.get(m.d, m.copy); } // Option: a copy moves, the clip stays
+      if (!m.moved && (e.altKey || m.alt)) { m.copy = true; for (const it of m.items) { const d = m.docs[it.key]; it.raw = ops.get(d, ops.copyAbove(d, refIn(d, it.raw))); } }
       m.moved = true;
       const snap = (v, to) => to.find((s) => Math.abs(v - s) < W * 0.015);
-      const sx = snap(m.x0 + (x1 - m.p0[0]) * W, m.xs), sy = snap(m.y0 + (y1 - m.p0[1]) * H, m.ys);
-      m.raw.x = sx ?? Math.round(m.x0 + (x1 - m.p0[0]) * W);
-      m.raw.y = sy ?? Math.round(m.y0 + (y1 - m.p0[1]) * H);
+      const lx = m.lead.x0 + (x1 - m.p0[0]) * W, ly = m.lead.y0 + (y1 - m.p0[1]) * H, sx = snap(lx, m.xs), sy = snap(ly, m.ys);
+      const dx = (sx ?? Math.round(lx)) - m.lead.x0, dy = (sy ?? Math.round(ly)) - m.lead.y0;
+      for (const it of m.items) { it.raw.x = Math.round(it.x0 + dx); it.raw.y = Math.round(it.y0 + dy); }
       setGuides([sx ?? null, sy ?? null]);
-      return show(m.key, m.d, m.from);
+      return setRaws({ ...m.from, ...Object.fromEntries(Object.entries(m.docs).map(([key, d]) => [key, { ...m.from[key], doc: d }])) });
     }
-    const drag = (d) => d && { ...d, box: [Math.min(d.from[0], x1), Math.min(d.from[1], y1), Math.abs(x1 - d.from[0]), Math.abs(y1 - d.from[1])] };
-    setDraft(drag);
+    setDraft(boxed);
   };
   const pressed = useRef(null); // where a clip on the frame was pressed
-  const onPointerUp = (e) => {
+  const onPointerUp = () => {
     const m = moving.current, p = pressed.current;
     moving.current = pressed.current = null;
     setGuides(null);
-    if (m?.moved) { commit(m.key, m.d, m.from); if (m.copy) setSel({ id: `${m.key === 'own' ? 'o' : 'b'}.${m.copy[0]}.${m.copy[1]}`, li: null }); }
-    else if (p && mode === 'edit') setPop({ kind: 'clip', rect: stageRef.current.getBoundingClientRect(), ...p, side: 'right' }); // a click: its settings, beside the frame
+    if (lasso) {
+      const [bx, by, bw, bh] = lasso.box, now = live.current.t;
+      const hit = (q) => { const xs = q.map((v) => v[0]), ys = q.map((v) => v[1]); return Math.max(...xs) >= bx && Math.min(...xs) <= bx + bw && Math.max(...ys) >= by && Math.min(...ys) <= by + bh; };
+      setLasso(null);
+      if (bw + bh <= 0.01) { if (lasso.under) { select(lasso.under.c, lasso.under.one); setPop({ kind: 'clip', rect: stageRef.current.getBoundingClientRect(), x: p.x, y: p.y, side: 'right' }); } return; }
+      const got = clips.filter((c) => c.type !== 'audio' && !fills(c.id) && boxes.some(([id, q]) => id === c.id && hit(q)));
+      const list = got.map((c) => { const li = c.lines ? c.lines.findIndex((l) => now >= l.at && now < l.end) : -1; return { c, li: li < 0 ? null : li }; });
+      return list.length && selectMany(lasso.add ? [...picks.filter((x) => !got.includes(x.c)), ...list] : list);
+    }
+    if (m?.moved) {
+      let from = m.from;
+      for (const [key, d] of Object.entries(m.docs)) { commit(key, d, from); from = { ...from, [key]: { ...from[key], text: `${JSON.stringify(d, null, 1)}\n`, doc: d } }; }
+      if (m.copy) { const ids = m.items.map((it) => { const [ti, ci] = refIn(m.docs[it.key], it.raw); return { id: `${it.key === 'own' ? 'o' : 'b'}.${ti}.${ci}`, li: null }; }); setSel(ids[0]); setAlso(ids.slice(1)); }
+    } else if (p && mode === 'edit') { p.only?.(); setPop({ kind: 'clip', rect: stageRef.current.getBoundingClientRect(), x: p.x, y: p.y, side: 'right' }); } // a click: its settings, beside the frame
     if (mode === 'comment') { openComments(); requestAnimationFrame(() => addRef.current?.focus()); } // the click itself takes focus off the field
   };
   // Esc or a click anywhere but the frame and the comments panel lets go of the marked spot.
@@ -729,7 +765,8 @@ export default function Editor({ ws, brand, ad, edit }) {
     setSel(null);
   };
   const pickRange = (r, done) => { setRange(r); if (done) toComment(); };
-  const outline = mode === 'edit' && picked && !playing && boxes.findLast(([id]) => id === picked.id)?.[1].map((p) => p.map((v) => Math.min(1, Math.max(0, v))).join()).join(' '); // kept inside the frame, so a clip filling it (or larger) still shows its outline
+  // Around each picked clip, kept inside the frame, so a clip filling it (or larger) still shows its outline.
+  const outlines = mode === 'edit' && !playing ? [...new Set(picks.map((p) => p.c.id))].flatMap((id) => { const q = boxes.findLast(([b]) => b === id)?.[1]; return q ? [q.map((p) => p.map((v) => Math.min(1, Math.max(0, v))).join()).join(' ')] : []; }) : [];
   // Mutes or unmutes a track (or a list of them); a version without that track mutes its base's.
   const muteTrack = (tracks, mute) => {
     const docs = {}, changed = new Set();
@@ -792,7 +829,8 @@ export default function Editor({ ws, brand, ad, edit }) {
         {error && <button type="button" className="ed__error" title="Dismiss" onClick={() => setError('')}>{error}</button>}
         <div className="ed__stage" ref={stageRef} data-mode={mode} style={{ aspectRatio: `${W} / ${H}` }} onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp} role="img" aria-label="Preview: click or drag to leave a comment">
           <canvas ref={canvasRef} />
-          {outline && <svg className="ed__outline" viewBox="0 0 1 1" preserveAspectRatio="none"><polygon points={outline} vectorEffect="non-scaling-stroke" /></svg>}
+          {outlines.length > 0 && <svg className="ed__outline" viewBox="0 0 1 1" preserveAspectRatio="none">{outlines.map((o) => <polygon key={o} points={o} vectorEffect="non-scaling-stroke" />)}</svg>}
+          {lasso && <div className="ed__box ed__box--draft" style={boxStyle(lasso.box)} />}
           {guides?.[0] != null && <i className="ed__guide" style={{ left: pct(guides[0] / W), top: 0, bottom: 0 }} />}
           {guides?.[1] != null && <i className="ed__guide" style={{ top: pct(guides[1] / H), left: 0, right: 0 }} />}
           {zone && <div className="ed__zones"><SafeZones mode={zone} ratio={W / H} /></div>}
@@ -876,7 +914,7 @@ export default function Editor({ ws, brand, ad, edit }) {
         <div className="ed__tl" ref={tlMount} style={tlH ? { maxHeight: tlH } : undefined}>
         <div className="ed__grip" role="separator" aria-orientation="horizontal" aria-label="Drag to resize the timeline; double-click to collapse or open it" title="Drag to resize · double-click to collapse or open" onPointerDown={resizeTl} onDoubleClick={toggleTl} />
         <div className="ed__tl-in">
-        <Timeline viewKey={editKey} doc={doc} t={t} comments={pending} nums={nums} url={url} lib={lib} lit={lit} range={range} picking={mode === 'comment'} onRange={pickRange} onHover={setLit} onSeek={seek} onPick={pick} off={off} onToggle={toggleTrack} onMute={muteTrack} playing={playing} sel={tlSel} onSelect={select} onSelectMany={selectMany} onInspect={(at) => setPop({ kind: 'clip', ...at })}
+        <Timeline viewKey={editKey} doc={doc} t={t} comments={pending} nums={nums} url={url} lib={lib} lit={lit} range={range} picking={mode === 'comment'} onRange={pickRange} onHover={setLit} onSeek={seek} onPick={pick} off={off} onToggle={toggleTrack} onMute={muteTrack} playing={playing} sel={tlSel} onSelect={(...a) => { frameKeys.current = false; select(...a); }} onSelectMany={(l) => { frameKeys.current = false; selectMany(l); }} onInspect={(at) => setPop({ kind: 'clip', ...at })}
           onDrag={(c, li) => { const tg = target(c, li), d = copyOf(tg.key), len = lenOf(c); return Object.assign((mode, by, loose, stretch) => ops.limit(d, tg.ref, mode, by, len, loose, stretch), { rate: (mode, by) => ops.stretchRate(d, tg.ref, mode, by) }); }}
           onRetime={(c, li, mode, by, to, stretch) => {
             change(c, li, (d, ref) => { ops.retime(d, ref, mode, by, lenOf(c), to != null, stretch); return to == null ? undefined : ops.toTrack(d, ref, to); });

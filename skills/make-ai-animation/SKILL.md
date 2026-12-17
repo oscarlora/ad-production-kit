@@ -103,33 +103,9 @@ each line and what we see, for planning; the shots show as cards from Frames on.
 
 ## 4. Sheets
 
-Before any frame, make a sheet for every character (the concept's Cast), setting and prop (the
-storyboard's) in more than one shot. Anything in a single shot is described in that frame's prompt
-instead. Studio shows each sheet as a card with its prompt and references.
-
-1. **Hero first, alone:** the main character in the locked style, 16:9, two rows of four: full body
-   front, back, left side, right side; below, the same four chest-up, each with a different
-   expression. The user approves it as the style lock before any other sheet. Every character sheet
-   uses this layout.
-2. **Then the rest, in parallel**, each with the hero sheet as style reference: one per recurring
-   character (varied in age, build and skin tone when the brief asks), one per recurring setting and
-   one per prop that must match. A setting is built a side at a time: one wide shot of it first (approved), then each
-   other side (right, back, left) from the middle of the space in the same light, each with the
-   shots before it as references; then the four are tiled (not generated) into a 2×2 sheet with thin white dividers (12 px), so no frame invents a wall it
-   hasn't seen. A prop sheet is a 2×2 grid of front, back, side and top. In a drawn style the product
-   gets one too, 3:2, adding the open top and one of what's inside (a capsule), each view drawn from a
-   real photo of it (the flat label art, a frame of the open jar, a close-up of the contents). Crop each into one file per
-   panel (`sheets/<name>-front.png`, …) and pass the ones a shot uses (**write-prompt**).
-3. **Props that stand for an idea carry their word** when a word reads faster than a symbol (jars
-   labeled FOCUS, ENERGY, SLEEP, spelled exactly as given). Otherwise no text on sheets.
-4. **The product is never generated:** crop it into `sheets/product.png` (**write-prompt**'s product
-   rules). Nobody presents it to the camera: the character shows it to the people they're talking to, or holds it
-   beside their face in a narrated close.
-
-    node tools/generate-image.mjs --prompt-file <ad>/sheets/<name>.txt [--ref <ad>/sheets/hero.png] \
-      --aspect 16:9 --resolution 2K --out <ad>/sheets/<name>-a.png
-
-Generate each sheet once.
+The concept's Cast and the storyboard's recurring settings and props, the hero in the locked style
+(**write-image-prompt**'s Sheets). Nobody presents the product to the camera: the character shows it to the people
+they're talking to, or holds it beside their face in a narrated close.
 
 ## 5. Frames
 
@@ -162,8 +138,7 @@ follow **write-prompt**'s "How a model reads a prompt".
   of the frame") plus "much closer than reference image 1". A gesture a line calls for happens in
   the clip on its word, never pre-set in the frame. If an earlier shot is regenerated, recheck the
   cut after it.
-- Once a character's look is set in an approved frame, that frame outranks their sheet. Restate each
-  character's defining wardrobe in every frame prompt.
+- Once a character's look is set in an approved frame, that frame outranks their sheet.
 - As a scene's frames land, check them against the blocking and each other (seats, screen sides,
   camera side, eyelines, wardrobe, props, light) and against step 2's one-story rules, and flag what's
   off to the user.
@@ -189,14 +164,14 @@ and SOUND carries the effects, so every clip comes back with its own sound. Name
 first shot (`clips/clip-07.mp4` covers shots 07–12). Run independent clips in parallel (long
 renders: AGENTS.md).
 
-    node tools/generate-video.mjs --prompt-file <ad>/prompts/clip-07.txt \
+    node tools/generate-video.mjs --model seedance-2.5 --prompt-file <ad>/prompts/clip-07.txt \
       --image <ad>/frames/frame-07.png --image <ad>/frames/frame-08.png --image <ad>/sheets/<setting>.png \
       --aspect 9:16 --duration <clip seconds, rounded up> --out <ad>/clips/clip-07.mp4 --timeout 1500
 
 **Dialogue:** one run per shot from its frame; it makes the voices and sound too. Leave `--aspect`
 off (the frame sets the shape).
 
-    node tools/generate-video.mjs --prompt-file <ad>/prompts/clip-01.txt \
+    node tools/generate-video.mjs --model seedance-2.5 --prompt-file <ad>/prompts/clip-01.txt \
       --first-frame <ad>/frames/frame-01.png \
       --duration <shot seconds> --out <ad>/clips/clip-01.mp4 --timeout 900
 
@@ -230,7 +205,7 @@ Video, Voice, Music (**add-music**), SFX.
       node tools/edit-video.mjs place <ad>/edit.json --shots <ad>/shots.json --scene 0.15 --max-rate 1.35 --sfx audio/sfx.wav
 
   It finds each clip's real cuts and fits every shot to its line on the Video track (slowed, or sped
-  up to 1.35×, trimmed beyond that); check its shot-count warnings by eye. `sfx.wav` (the clips' own
+  up to 1.35×, trimmed beyond that); check its shot-count warnings on frame sheets (AGENTS.md). `sfx.wav` (the clips' own
   sound, cut the same way) goes on the SFX track at 0 dB, after a Gemini audit for what the clips invent
   despite the prompt (a yawn, a chime melody): mute those stretches; extra effects: **generate-sfx**. When an action still lands off its word, find it (`edit-video.mjs moves`) and
   retime the still stretches between actions, never the actions.

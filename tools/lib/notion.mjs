@@ -61,7 +61,7 @@ export const rt = (s) => (String(s).match(/[\s\S]{1,2000}/g) || ['']).map((conte
 const many = (v) => (Array.isArray(v) ? v : [v]);
 const dashless = (id) => String(id || '').replace(/-/g, '');
 // A page id from a Notion page URL or an id, else null.
-export const notionId = (s) => (String(s).match(/^https?:\/\/\S*?([0-9a-f]{32})(?:[?#/]|$)/i)
+const notionId = (s) => (String(s).match(/^https?:\/\/\S*?([0-9a-f]{32})(?:[?#/]|$)/i)
   || String(s).match(/^([0-9a-f]{8}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{12})$/i))?.[1].replace(/-/g, '') || null;
 const pageTitle = (p) => plain(Object.values(p.properties || {}).find((x) => x.type === 'title')?.title);
 
@@ -71,7 +71,7 @@ const people = new Map();
 let seenBoard;
 async function personId(api, who, boardId) {
   const w = String(who).toLowerCase().replace(/^@/, '');
-  if (/^[0-9a-f]{8}-?([0-9a-f]{4}-?){3}[0-9a-f]{12}$/.test(w)) return w;
+  if (notionId(w)) return notionId(w);
   const add = (list) => list.forEach((u) => u.type === 'person' && people.set(u.id, u));
   const find = () => [...people.values()].filter((u) => u.name?.toLowerCase() === w || u.person?.email?.toLowerCase() === w);
   if (!people.size) add(await allPages(api, '/users'));

@@ -126,7 +126,7 @@ export function split(doc, t, ref) {
   let any = false;
   for (const tr of doc.tracks) tr.clips = (tr.clips || []).flatMap((c) => {
     const at = c.at ?? 0, end = endOf(c);
-    if (c.lines || clipType(c) === 'custom' || (only ? !only.has(c) : isBed(c)) || t - at < MIN / 2 || end - t < MIN / 2) return [c];
+    if (c.lines || clipType(c) === 'custom' || (only ? !only.has(c) : isBed(c, tr)) || t - at < MIN / 2 || end - t < MIN / 2) return [c];
     any = true;
     const { enter, transition, reveal, fadeIn, dur, ...rest } = structuredClone(c);
     const { exit, fadeOut, dur: _d, ...head } = c;
@@ -149,7 +149,7 @@ export function remove(doc, ref) {
 // nothing after it, or under a frame long.
 export function gapAt(doc, ti, t, only) {
   const tis = [ti].flat(), at = (x) => x.at ?? 0, end = (x) => x.end ?? endOf(x) ?? Infinity;
-  const heard = (tr, c) => timed(c) && !isBed(c) && !silent(tr, c);
+  const heard = (tr, c) => timed(c) && !isBed(c, tr) && !silent(tr, c);
   const own = tis.flatMap((i) => (doc.tracks[i]?.clips || []).flatMap((c) => c.lines || [c])).map((x) => [at(x), end(x)]);
   const elsewhere = doc.tracks.flatMap((tr, i) => (tis.includes(i) ? [] : (tr.clips || []).filter((c) => heard(tr, c)).map((c) => [at(c), end(c)])));
   const spans = only ? own : [...own, ...elsewhere];

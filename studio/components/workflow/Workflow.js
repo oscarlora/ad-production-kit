@@ -1,35 +1,24 @@
 'use client';
 // The Workflow page: the ad list with current steps (no `ad`), or one ad's step bar and artifacts.
 import Link from 'next/link';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { brandUrl, editApi, fileUrl, workflowUrl } from '../../lib/client/api.js';
 import { renderName, words } from '../../lib/client/format.js';
-import { storedMap, useBrandData, useColumns, useCopied, useStored } from '../../lib/client/hooks.js';
+import { storedMap, useBrandData, useColumns, useCopied } from '../../lib/client/hooks.js';
 import { masonry } from '../../lib/client/masonry.js';
 import { BarSelect, Bars, byId, formatOptions, LoadError, Param, SORTS, statusOf, statusOptions } from '../BrandPage.js';
 import Editor from '../edit/Editor.js';
-import { IcCheck, IcClock, IcCopy, IcEye, IcFilm, IcLeft, IcQuote, IcSound, IcSpark, IcStatus, IcTrash } from '../icons.js';
+import { IcCheck, IcCopy, IcEye, IcFilm, IcLeft, IcQuote, IcSound, IcSpark, IcStatus, IcTrash } from '../icons.js';
 import Player from '../Player.js';
-import ViewerShell from '../ViewerShell.js';
 import Footage from './Footage.js';
 import { chat, Dot, Messages, TextDisclosure } from './parts.js';
 import Markdown from './Markdown.js';
 import MdEditor from './MdEditor.js';
-import Storyboard, { GenInfo, ImageCard, PlanCard, Sheets, Strip } from './Storyboard.js';
+import Storyboard, { byNewest, GenInfo, ImageCard, Lightbox, PickButton, PlanCard, Sheets, Strip, Sweep, usd } from './Storyboard.js';
 
 const baseName = (n) => n.split('/').pop();
+const clock = (t) => { const d = Math.round(t * 10); return `${Math.floor(d / 600)}:${((d % 600) / 10).toFixed(1).padStart(4, '0')}`; }; // 19 → 0:19.0
 const STATE = { done: 'Done', current: 'Current', todo: 'Not started' };
-
-function Lightbox({ ws, brand, images, index, onStep, onClose }) {
-  const f = images[index];
-  const src = fileUrl(ws, brand, f.p, f.v);
-  const [loaded, setLoaded] = useState({ src: '', ratio: 0 }); // the shown image's width / height, for the guides
-  return (
-    <ViewerShell onStep={onStep} onClose={onClose} nav={images.length > 1} title={baseName(f.name)} ratio={loaded.src === src ? loaded.ratio : 0}>
-      <img src={src} alt={f.name} onLoad={(e) => setLoaded({ src, ratio: e.target.naturalWidth / e.target.naturalHeight })} />
-    </ViewerShell>
-  );
-}
 
 // An image ad's render: Approve moves it to final/, the pressed Approved moves it back to drafts/ (moveRender). The page
 // updates live, so the tile reappears in the other step.
@@ -46,40 +35,48 @@ function RenderButton({ ws, brand, ad, file }) {
 }
 
 // Deletes a draft, a generation in clips/ or a generation plan for good (discardRender): for takes the user rejects on sight.
-const DISCARDABLE = /^(drafts|clips)\/([^/]+|plans\/[^/]+\.json)$/;
+const DISCARDABLE = /^(drafts|clips|sheets)\/([^/]+|plans\/[^/]+\.json)$/;
 function DiscardButton({ ws, brand, ad, file }) {
   const [busy, setBusy] = useState(false);
   const discard = () => { setBusy(true); editApi(ws, brand, ad)({ discard: file }).catch(() => setBusy(false)); };
   return <button type="button" className="btn btn--icon btn--mini" disabled={busy} onClick={discard} aria-label="Delete" title="Delete for good"><IcTrash /></button>;
 }
 
-// A generation plan (clips/plans/): Generate leaves the agent a comment to run it, which its review loop picks up.
-function GenerateButton({ ws, brand, ad, file, asked }) {
+// A generation plan (clips/plans/): Generate leaves the agent a comment to run it, which its review loop picks up; while
+// its tool runs (the plan's run), Generating…, and after a failed run, why above Generate.
+function GenerateButton({ ws, brand, ad, plan, asked }) {
   const [busy, setBusy] = useState(false);
-  const go = () => { setBusy(true); editApi(ws, brand, ad)({ comment: { file, text: 'Generate this.' } }).catch(() => setBusy(false)); };
-  return <button type="button" className="btn btn--mini" aria-pressed={asked} disabled={busy || asked} onClick={go} title="Ask the agent to generate it"><IcSpark />{asked ? 'Asked' : 'Generate'}</button>;
+  if (plan.run?.state === 'generating') return <button type="button" className="btn btn--mini" disabled aria-busy="true"><span className="spinner" aria-hidden="true" />Generating…</button>;
+  const go = () => { setBusy(true); editApi(ws, brand, ad)({ comment: { file: plan.name, text: 'Generate this.' } }).catch(() => setBusy(false)); };
+  return (
+    <>
+      {plan.run?.state === 'failed' && !asked && <p className="sb-card__error">{plan.run.error}</p>}
+      <button type="button" className="btn btn--mini" aria-pressed={asked} disabled={busy || asked} onClick={go} title="Ask the agent to generate it"><IcSpark />{asked ? 'Asked' : 'Generate'}</button>
+    </>
+  );
 }
 
-// Each take's chip on line n: Take 1, 2… oldest first for those made for the line (clip-NN-sLL…), Whole 1, 2… for the
-// clip's whole takes, else its file name (a take of another line the edit plays here).
-const takeChips = (takes, n) => {
-  const kind = (t) => { const m = /^clip-\d+(?:-s0*(\d+))?(?:-[^/.]+)?\.\w+$/.exec(baseName(t.name)); return !m ? null : m[1] ? (m[1] === n ? 'Take' : null) : 'Whole'; };
-  const count = {}, label = new Map();
-  for (const t of [...takes].sort((a, b) => a.v - b.v)) { const k = kind(t); label.set(t, k ? `${k} ${(count[k] = (count[k] || 0) + 1)}` : baseName(t.name).replace(/\.\w+$/, '')); }
+// Each take's chip on a card's lines ns: Take 1, 2… oldest first, the clip's whole takes and those made for a line
+// (clip-NN-sLL…) alike, else its file name (a take of another line the edit plays here).
+const takeChips = (takes, ns) => {
+  const ours = (t) => { const m = /^clip-\d+(?:-s0*(\d+))?(?:-[^/.]+)?\.\w+$/.exec(baseName(t.name)); return !!m && (!m[1] || ns.includes(m[1])); };
+  let count = 0;
+  const label = new Map();
+  for (const t of [...takes].sort((a, b) => a.v - b.v)) label.set(t, ours(t) ? `Take ${++count}` : baseName(t.name).replace(/\.\w+$/, ''));
   return label;
 };
 
-// A song ad's storyboard (make-ai-song): a card per line.
+// A song ad's storyboard (make-ai-song): a card per line; a drama's Clips (make-narrated-drama): a card per clip.
 function LineCards({ ws, brand, ad, cards, comments }) {
-  return <Strip label="Lines">{cards.map((c, i) => <LineCard key={`${c.n}-${i}`} ws={ws} brand={brand} ad={ad} c={c} comments={comments} />)}</Strip>;
+  return <Strip label="Lines">{cards.map((c, i) => <LineCard key={`${c.clip}-${c.ns[0]}-${i}`} ws={ws} brand={brand} ad={ad} c={c} comments={comments} />)}</Strip>;
 }
 
-// A line with its draft first (a plan newer than its newest take, to generate), else the take picked by its chips
-// (newest first; the one the edit plays first shown, ticked), else the line alone. Top to bottom: clip, line and time
-// (Delete at the right), the take (a draft has no picture: its refs are the look, not the shot), the scene, the take
-// chips, how the picked take was (or would be) made, then the line's stills (images made for it), each with how it was
-// made. A take landing while it shows is picked and scrolled to, and played if this window is the one in use (another
-// Studio window or tab left open on it stays quiet).
+// A line's column of cards: the scene (line and time, then what it says and shows); the video, titled by its clip: its draft (a plan
+// newer than its newest take, to generate; no picture: its refs are the look, not the shot), else the take picked by its
+// chips (newest first; the picked one, else the one the edit plays, first shown and ticked; Approve picks the one shown),
+// with how it was (or would be) made; then its stills (images made for it). Each card sweeps while its own render runs.
+// A take landing while it shows is picked and scrolled to, and played if this window is the one in use (another Studio
+// window or tab left open on it stays quiet).
 function LineCard({ ws, brand, ad, c, comments }) {
   const [picked, setPicked] = useState(null), [fresh, setFresh] = useState(null);
   const newest = c.takes[0]?.name, seen = useRef(newest);
@@ -93,63 +90,78 @@ function LineCard({ ws, brand, ad, c, comments }) {
       if (strip) strip.scrollBy({ left: card.getBoundingClientRect().left - strip.getBoundingClientRect().left - (parseFloat(getComputedStyle(strip).scrollPaddingLeft) || 0), behavior: 'smooth' });
     });
   }, [newest]);
-  const draft = c.plan && (!c.takes.length || c.plan.v > c.takes[0].v) ? c.plan : null, s = c.shot;
-  const take = !(draft && (picked == null || picked === draft.name)) && (c.takes.find((t) => t.name === picked) || c.takes.find((t) => t.name === c.used) || c.takes[0]);
-  const name = `Clip ${c.clip} · #${c.n} · ${s.time} s`, where = [s.setting, s.who].filter((x) => x && x !== '—').join(' · ');
-  const labels = takeChips(c.takes, c.n), chips = c.takes.length > 0 && (
+  const draft = c.plan && (!c.takes.length || c.plan.v > c.takes[0].v) ? c.plan : null;
+  const take = !(draft && (picked == null || picked === draft.name)) && (c.takes.find((t) => t.name === picked) || c.takes.find((t) => t.name === c.pick) || c.takes.find((t) => t.name === c.used) || c.takes[0]);
+  const mark = c.pick || c.used; // the chip ticked: the picked take, else the one the edit plays
+  const lines = c.ns.length > 1 && c.ns.every((n, i) => !i || +n === +c.ns[i - 1] + 1) ? `${c.ns[0]}–${c.ns.at(-1)}` : c.ns.join(', ');
+  const clip = `Clip ${String(c.clip).padStart(2, '0')}`, label = `${clip} · Line${c.ns.length > 1 ? 's' : ''} ${lines}`;
+  const name = <>{label.split(' · ').slice(take || draft ? 1 : 0).map((t) => <span key={t} className="pill-mark">{t}</span>)}{c.secs != null && <span className="pill-mark" title="Length (start–end)">{c.secs.toFixed(1)} s ({clock(c.from)}–{clock(c.to)})</span>}</>;
+  const labels = takeChips(c.takes, c.ns), chips = c.takes.length > 0 && (
     <div className="chips sb-takes" role="group" aria-label="Takes">
-      {draft && <button type="button" className="chip" aria-pressed={!take} title={baseName(draft.name)} onClick={() => setPicked(draft.name)}>Draft</button>}
+      {draft && <button type="button" className="chip" aria-pressed={!take} title={baseName(draft.name)} onClick={() => setPicked(draft.name)}>Draft{draft.run?.state === 'generating' && <span className="spinner" aria-label="Generating" />}</button>}
       {c.takes.map((t) => (
-        <button key={t.p} type="button" className="chip" aria-pressed={t === take} title={`${baseName(t.name)}${t.name === c.used ? ' (in the edit)' : ''}`} onClick={() => setPicked(t.name)}>
-          {t.name === c.used && <IcCheck />}{labels.get(t)}
+        <button key={t.p} type="button" className="chip" aria-pressed={t === take} title={`${baseName(t.name)}${t.name === c.pick ? ' (picked)' : t.name === c.used ? ' (in the edit)' : ''}`} onClick={() => setPicked(t.name)}>
+          {t.name === mark && <IcCheck />}{labels.get(t)}
         </button>
       ))}
     </div>
   );
   const shots = (
     <div className="sb-fields">
-      {where && <div className="sb-line__who" title="Setting · who">{where}</div>}
-      {s.line && <div className="sb-line" title="Line"><IcQuote /><strong>{s.line}</strong></div>}
-      {s.feeling && <div className="sb-line" title="Feeling"><IcSpark /><span>{s.feeling}</span></div>}
-      {s.see && <div className="sb-line" title="What we see"><IcEye /><span>{s.see}</span></div>}
+      {c.shots.map((s) => {
+        const where = [s.setting, s.who].filter((x) => x && x !== '—').join(' · ');
+        return (
+          <Fragment key={s.n}>
+            {where && <div className="sb-line__who" title="Setting · who">{where}</div>}
+            {s.line && <div className="sb-line" title="Line"><IcQuote /><strong>{s.line}</strong></div>}
+            {s.feeling && <div className="sb-line" title="Feeling"><IcSpark /><span>{s.feeling}</span></div>}
+            {s.see && <div className="sb-line" title="What we see"><IcEye /><span>{s.see}</span></div>}
+          </Fragment>
+        );
+      })}
     </div>
   );
-  const stills = c.stills.length > 0 && <Stills ws={ws} brand={brand} stills={c.stills} />;
-  if (take) return (
-    <ImageCard key={take.p} ws={ws} brand={brand} name={name} title={baseName(take.name)} file={take} gen={take.gen} autoPlay={take.name === fresh}
-      info={<>{shots}{chips}</>} thread={<><ImageThread comments={comments.filter((n) => n.file === take.name)} />{stills}</>}
-      remove={<DiscardButton ws={ws} brand={brand} ad={ad} file={take.name} />} />
-  );
-  if (draft) return (
-    <PlanCard ws={ws} brand={brand} name={name} gen={draft.gen} picture={false} thread={stills} remove={<DiscardButton ws={ws} brand={brand} ad={ad} file={draft.name} />} info={<>{shots}{chips}
-      <div className="sb-card__acts"><GenerateButton ws={ws} brand={brand} ad={ad} file={draft.name} asked={comments.some((n) => n.file === draft.name && n.status === 'open')} /></div></>} />
-  );
   return (
-    <article className="sb-card sb-card--file" aria-label={name}>
-      <div className="sb-card__head"><span className="sb-card__name">{name}</span><small className="sb-card__tag">No plan yet</small></div>
-      <div className="sb-card__body">{shots}{stills}</div>
-    </article>
+    <div className="sb-col" aria-label={label}>
+      <article className="sb-card sb-card--file" aria-label={`${label} scene`}>
+        <div className="sb-card__head"><span className="sb-card__tags">{name}</span>{!take && !draft && <small className="sb-card__tag">No plan yet</small>}</div>
+        <div className="sb-card__body">{shots}</div>
+      </article>
+      {take ? (
+        <ImageCard key={take.p} ws={ws} brand={brand} name={clip} title={baseName(take.name)} working={c.working} file={take} gen={take.gen} autoPlay={take.name === fresh}
+          tabs={chips} thread={<ImageThread comments={comments.filter((n) => n.file === take.name)} />}
+          pick={<PickButton ws={ws} brand={brand} ad={ad} file={take.name} picked={take.name === c.pick} kind="clip" />} picked={take.name === c.pick}
+          remove={<DiscardButton ws={ws} brand={brand} ad={ad} file={take.name} />} />
+      ) : draft && (
+        <PlanCard ws={ws} brand={brand} name={clip} title={`${label} draft`} working={c.working} gen={draft.gen} picture={false} remove={<DiscardButton ws={ws} brand={brand} ad={ad} file={draft.name} />} tabs={chips}>
+          <GenerateButton ws={ws} brand={brand} ad={ad} plan={draft} asked={comments.some((n) => n.file === draft.name && n.status === 'open')} />
+        </PlanCard>
+      )}
+      {c.stills.length > 0 && <StillCard ws={ws} brand={brand} stills={c.stills} />}
+    </div>
   );
 }
 
 // A line's stills (newest first), one at a time picked by its chips (Still 1, 2… oldest first), with how it was made: the
-// newest, until one is picked; a new one landing is picked.
-function Stills({ ws, brand, stills }) {
+// newest, until one is picked; a new one landing is picked. One being made (run) shows Generating…, or why it failed.
+function StillCard({ ws, brand, stills }) {
   const [picked, setPicked] = useState(null);
   const newest = stills[0].name, seen = useRef(newest);
   useEffect(() => { if (newest !== seen.current) { seen.current = newest; setPicked(null); } }, [newest]);
-  const f = stills.find((s) => s.name === picked) || stills[0], src = fileUrl(ws, brand, f.p, f.v);
+  const f = stills.find((s) => s.name === picked) || stills[0], name = stills.length > 1 ? 'Stills' : 'Still';
+  const working = stills.some((s) => s.run?.state === 'generating');
+  const chips = stills.length > 1 && (
+    <div className="chips sb-takes" role="group" aria-label="Stills">
+      {stills.map((s, i) => <button key={s.name} type="button" className="chip" aria-pressed={s === f} title={baseName(s.name)} onClick={() => setPicked(s.name)}>Still {stills.length - i}</button>)}
+    </div>
+  );
+  if (!f.run) return <ImageCard key={f.p} ws={ws} brand={brand} name={name} title={baseName(f.name)} working={working} file={f} gen={f.gen} tabs={chips} />;
   return (
-    <section className="sb-still" aria-label="Stills">
-      <div className="eyebrow">{stills.length > 1 ? 'Stills' : 'Still'}</div>
-      {stills.length > 1 && (
-        <div className="chips sb-takes" role="group" aria-label="Stills">
-          {stills.map((s, i) => <button key={s.p} type="button" className="chip" aria-pressed={s === f} title={baseName(s.name)} onClick={() => setPicked(s.name)}>Still {stills.length - i}</button>)}
-        </div>
-      )}
-      <a href={src} target="_blank" rel="noreferrer" title={baseName(f.name)}><img src={src} alt="" loading="lazy" /></a>
-      <GenInfo ws={ws} brand={brand} label="Still" gen={f.gen} bare />
-    </section>
+    <article className={`sb-card sb-card--file${working ? ' sb-card--working' : ''}`} aria-label={baseName(f.name)} aria-busy={working || undefined}>
+      {working && <Sweep />}
+      <div className="sb-card__head"><span className="sb-card__name">{name}</span>{chips}</div>
+      <div className="sb-media"><div className="sb-media__empty">{f.run.state === 'generating' ? <span className="sb-media__run"><span className="spinner" aria-hidden="true" />Generating…</span> : f.run.error}</div></div>
+    </article>
   );
 }
 
@@ -161,31 +173,30 @@ const ImageThread = ({ comments }) => comments.length > 0 && (
   <div className="ft-thread ft-thread--scene"><Messages msgs={chat(comments.map((n) => ({ ...n, text: n.by ? `${n.by}: ${n.text}` : n.text })))} /></div>
 );
 
-// Newest first: by the minute made, then by name (V13 before V2), so a batch made together keeps its order.
-const newest = (a, b) => Math.floor(b.v / 6e4) - Math.floor(a.v / 6e4) || b.name.localeCompare(a.name, undefined, { numeric: true });
 // A generation's width / height from its sidecar's aspect ("9:16"), else 4:5; masonry only balances columns with it.
 const aspectOf = (f) => { const [w, h] = String(f.gen?.params?.aspect || '4:5').split(':').map(Number); return w / h || 0.8; };
 
 // A step's files, rendered by kind; .md files edit in place (view and script: see MdEditor).
 function Files({ ws, brand, ad, files, view, script, comments }) {
   const [zoom, setZoom] = useState(-1);
-  // Each 4:5 beside its Story (<name>_Story), feed first, newest first by the feed.
+  // Each final 4:5 beside its Story (<name>_Story), feed first, newest first by the feed. A Story in drafts/ is made
+  // from a final 4:5, so it stands alone there: a draft can share its V (final V's are their own count).
   const pairs = useMemo(() => {
     const byStem = new Map();
-    files.filter((f) => f.type === 'image').sort(newest)
-      .forEach((f) => { const k = f.name.replace(/_Story(?=\.\w+$)/, ''); byStem.set(k, [...(byStem.get(k) || []), f]); });
+    files.filter((f) => f.type === 'image').sort(byNewest)
+      .forEach((f) => { const k = f.name.startsWith('final/') ? f.name.replace(/_Story(?=\.\w+$)/, '') : f.name; byStem.set(k, [...(byStem.get(k) || []), f]); });
     const groups = [...byStem.values()].map((g) => g.sort((a, b) => /_Story\.\w+$/.test(a.name) - /_Story\.\w+$/.test(b.name)));
-    return groups.sort((a, b) => newest(a[0], b[0]));
+    return groups.sort((a, b) => byNewest(a[0], b[0]));
   }, [files]);
   const images = pairs.flat();
-  const videos = files.filter((f) => f.type === 'video');
+  const videos = files.filter((f) => f.type === 'video').sort(byNewest);
   const plans = files.filter((f) => f.type === 'plan');
   // Without feed/Story pairs (generations, looks), plans then images and videos share one masonry, as on Media.
   const n = useColumns();
-  const columns = useMemo(() => (pairs.some((g) => g.length > 1) ? null : masonry([...plans, ...[...images, ...videos].sort(newest)], n, (f) => 1 / aspectOf(f))), [pairs, plans, images, videos, n]);
+  const columns = useMemo(() => (pairs.some((g) => g.length > 1) ? null : masonry([...plans, ...[...images, ...videos].sort(byNewest)], n, (f) => 1 / aspectOf(f))), [pairs, plans, images, videos, n]);
   const card = (f) => f.type === 'plan' ? (
-    <PlanCard key={f.p} ws={ws} brand={brand} name={baseName(f.name).replace(/\.json$/, '')} gen={f.gen} remove={<DiscardButton ws={ws} brand={brand} ad={ad} file={f.name} />}>
-      <GenerateButton ws={ws} brand={brand} ad={ad} file={f.name} asked={comments.some((c) => c.file === f.name && c.status === 'open')} />
+    <PlanCard key={f.p} ws={ws} brand={brand} name={baseName(f.name).replace(/\.json$/, '')} working={f.run?.state === 'generating'} gen={f.gen} remove={<DiscardButton ws={ws} brand={brand} ad={ad} file={f.name} />}>
+      <GenerateButton ws={ws} brand={brand} ad={ad} plan={f} asked={comments.some((c) => c.file === f.name && c.status === 'open')} />
     </PlanCard>
   ) : (
     <ImageCard
@@ -220,7 +231,7 @@ function Files({ ws, brand, ad, files, view, script, comments }) {
           ) : (
             <>
               <div className="flow-grid flow-grid--pairs">
-                {pairs.map((g) => <div key={g[0].p} className="flow-pair">{g.map(card)}</div>)}
+                {pairs.map((g) => (g.length > 1 ? <div key={g[0].p} className="flow-pair">{g.map(card)}</div> : card(g[0])))}
               </div>
               {videos.length > 0 && <div className="flow-grid flow-grid--cards">{videos.map(card)}</div>}
             </>
@@ -237,7 +248,7 @@ function Files({ ws, brand, ad, files, view, script, comments }) {
       {files.filter((f) => f.type === 'pdf' || f.type === 'other').map((f) => (
         <a key={f.p} className="flow-link" href={fileUrl(ws, brand, f.p, f.v)} target="_blank" rel="noreferrer">{baseName(f.name)}</a>
       ))}
-      {zoom >= 0 && images[zoom] && <Lightbox ws={ws} brand={brand} images={images} index={zoom} onStep={step} onClose={close} />}
+      {zoom >= 0 && images[zoom] && <Lightbox ws={ws} brand={brand} items={images} index={zoom} onStep={step} onClose={close} />}
     </div>
   );
 }
@@ -394,6 +405,7 @@ function Panel({ ws, brand, step, data }) {
           {step.key === 'final' && !step.done ? 'Approve a draft to move it here.' : step.done ? 'Nothing to show for this step.' : `Ask the agent to start ${step.key === 'edit' ? 'editing' : 'this step'}.`}
         </div>
       )}
+      {step.cost != null && <p className="flow-cost">{usd(step.cost)} spent on this step so far</p>}
       {pn.note && <p className="flow-note">{pn.note}</p>}
       {pn.prompt && <PromptPanel ws={ws} brand={brand} prompt={pn.prompt} />}
       {pn.md && <Markdown text={pn.md} />}
@@ -403,8 +415,9 @@ function Panel({ ws, brand, step, data }) {
           <div className="v v--pre">{v}</div>
         </div>
       ))}
-      {pn.storyboard && storyboard && <Storyboard ws={ws} brand={brand} sb={storyboard} />}
-      {pn.sheets && <Sheets ws={ws} brand={brand} sheets={pn.sheets} />}
+      {pn.storyboard && storyboard && <Storyboard ws={ws} brand={brand} ad={data.folder} sb={storyboard} />}
+      {pn.sheets && <Sheets ws={ws} brand={brand} sheets={pn.sheets} groups={pn.groups} remove={(sh) => <DiscardButton ws={ws} brand={brand} ad={data.folder} file={`sheets/${sh.name}`} />}
+        pick={(sh) => <PickButton ws={ws} brand={brand} ad={data.folder} file={`sheets/${sh.name}`} picked={sh.picked} />} />}
       {pn.voices && <Voices ws={ws} brand={brand} ad={data.folder} takes={pn.voices} />}
       {pn.voiceCards && <VoiceCards ws={ws} brand={brand} ad={data.folder} cards={pn.voiceCards} />}
       {pn.lineCards && <LineCards ws={ws} brand={brand} ad={data.folder} cards={pn.lineCards} comments={data.comments || []} />}
@@ -421,12 +434,14 @@ const defaultStep = (d) => d.steps.find((s) => s.panel?.editor)?.key
   || [...d.steps].reverse().find((s) => s.done)?.key
   || d.steps[0]?.key;
 
-// Where each ad's steps were scrolled (the page, and each swipe strip across), remembered in this browser.
-const spots = storedMap('ad-production-kit-studio:spots');
+// Each ad's open step, and where its steps were scrolled (the page, and each swipe strip across), remembered in this browser.
+const picks = storedMap('ad-production-kit-studio:steps'), spots = storedMap('ad-production-kit-studio:spots');
 
 function Detail({ ws, brand, ad }) {
   const { data, error, load } = useBrandData(ws, brand, `workflow?ad=${encodeURIComponent(ad)}`);
-  const [sel, setSel] = useStored(`ad-production-kit-studio:step:${ws}/${brand}/${ad}`, null);
+  const at = `${ws}/${brand}/${ad}`, [sel, pick] = useState(null);
+  useEffect(() => pick(picks.get(at) ?? null), [at]);
+  const setSel = (k) => { picks.set(at, k); pick(k); };
   const steps = data?.steps || [];
   const step = steps.find((s) => s.key === sel) || (data && steps.find((s) => s.key === defaultStep(data)));
   // A step opens where it was left: its scroll is noted as it moves and put back once it shows, again and again for

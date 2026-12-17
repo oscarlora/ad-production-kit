@@ -1,15 +1,15 @@
 // Serves a brand file by brand-relative path (?p=…); paths outside the brand dir and the shared library 403.
-// A brand file missing here (light sync, sync-brand --free) comes back from the workspace's bucket into place; a video
+// A brand file missing here (light sync, sync-brand --free) comes back from the workspace's bucket (or the brand's Playbook) into place; a video
 // redirects to a presigned R2 URL instead; a video asked with &w, &tempo or &sound plays from its preview copy instead, here or fetched from the bucket.
 // &w=<px> serves an image fit within px instead, a sound as FLAC, or a light preview copy of a video that wide (for Studio's
 // editor; exports read the original): made once per file version; a video's in a .previews folder beside it, which syncs.
 // &tempo=<rate> serves its sound at that speed, pitch kept, and &sound=1 its sound alone (tools/lib/stretch.mjs, as the
 // export does). &dl=1 sends it as a download.
-import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
-import { basename, dirname, relative, resolve, sep } from 'node:path';
+import { existsSync, writeFileSync } from 'node:fs';
+import { basename, relative, resolve, sep } from 'node:path';
 import { within } from '../../../../../lib/server/brands.js';
 import { sharedLibraryDir } from '../../../../../lib/server/root.js';
-import { catalogLib, hdrLib, r2For, stretchLib } from '../../../../../lib/server/tools.js';
+import { catalogLib, hdrLib, playbookLib, r2For, r2Lib, stretchLib } from '../../../../../lib/server/tools.js';
 import { brandRoute, fileResponse, jsonRes } from '../../../../../lib/server/http.js';
 
 // A copy being made (or fetched) is shared by every request for it, so a page asking many times makes it once.
@@ -38,11 +38,12 @@ async function fitted(abs, w) {
 }
 
 // A video missing here: its preview copy px wide, here or fetched from the bucket into place, else null. The
-// original's size names the copy; it is asked of the bucket once a minute at most.
+// original's size names the copy (`known`, else asked of the bucket once a minute at most).
 const sizes = new Map();
-async function remotePreview(r2, key, abs, px) {
+async function remotePreview(r2, key, abs, px, known) {
   const { cachedFile, cachedPath, videoPreviewOpts } = await catalogLib();
-  if (!sizes.has(key)) { sizes.set(key, r2.head(key).then((h) => h?.size).catch(() => null)); setTimeout(() => sizes.delete(key), 60e3); }
+  if (known) sizes.set(key, Promise.resolve(known));
+  else if (!sizes.has(key)) { sizes.set(key, r2.head(key).then((h) => h?.size).catch(() => null)); setTimeout(() => sizes.delete(key), 60e3); }
   const size = await sizes.get(key);
   if (!size) return null;
   const opts = { ...videoPreviewOpts(pxOf(px)), size }, out = cachedPath(abs, opts);
@@ -65,20 +66,23 @@ export const GET = brandRoute(async (req, ctx) => {
   const rate = soundRate(q), w = q.get('w') ? +q.get('w') || 800 : 0;
   try {
     if (!existsSync(abs)) {
-      const r2 = within(ctx.dir, abs) && await r2For(ctx.ws).catch(() => null);
-      if (!r2) return jsonRes({ error: 'not found' }, 404);
+      const mine = within(ctx.dir, abs);
+      // A brand that syncs through Playbook (syncStoreFor) gets everything back from there.
+      const { inPlaybook, syncStoreFor } = await playbookLib(), store = mine && (() => { try { return syncStoreFor(ctx.dir); } catch { return null; } })();
+      const r2 = mine && !store && await r2For(ctx.ws).catch(() => null), pb = mine && inPlaybook(abs);
+      if (!r2 && !pb && !store) return jsonRes({ error: 'not found' }, 404);
       const key = `${ctx.brand}/${relative(ctx.dir, abs).split(sep).join('/')}`;
       const { typeOf, PREVIEW_PX } = await catalogLib();
       if (typeOf(abs) === 'video') {
-        const copy = (w || rate) && await remotePreview(r2, key, abs, w || PREVIEW_PX);
+        const copy = (w || rate) && r2 && await remotePreview(r2, key, abs, w || PREVIEW_PX, pb?.file?.bytes);
         if (copy) return fileResponse(req, rate ? await stretched(copy, rate) : copy);
-        return Response.redirect(r2.presignGet(key, 3600), 302);
+        if (!pb && r2) return Response.redirect(r2.presignGet(key, 3600), 302);
       }
-      // Anything else the page reads with fetch (sounds, images, text) can't follow a redirect to the bucket (CORS):
-      // it comes back into place once, then is served from here.
-      const buf = await once(key, () => r2.get(key));
-      if (!buf) return jsonRes({ error: 'not found' }, 404);
-      if (!existsSync(abs)) { mkdirSync(dirname(abs), { recursive: true }); writeFileSync(abs, buf); }
+      // Anything else the page reads with fetch (sounds, images, text) can't follow a redirect to the bucket (CORS), and
+      // an original in Playbook has no link to redirect to: it comes back into place once, then is served from here.
+      const { fetchMissing } = await r2Lib();
+      await once(key, () => fetchMissing(abs));
+      if (!existsSync(abs)) return jsonRes({ error: 'not found' }, 404);
     }
     const { sdrSource } = await hdrLib();
     if (!rate && !w && !q.has('dl')) abs = await sdrSource(abs); // an HDR video's SDR copy, as the export decodes (tools/lib/hdr.mjs)
